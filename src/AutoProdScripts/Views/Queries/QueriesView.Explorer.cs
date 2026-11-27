@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Explorer;
+using AutoProdScripts.Core.Regions;
 using AutoProdScripts.Core.Workspace;
 using AutoProdScripts.Editors;
 
@@ -43,6 +44,9 @@ public partial class QueriesView
             }
         };
         SqlEditorCommands.Attach(Editor);
+        SqlCompletion.Attach(Editor, CompletionTarget);
+        // Схемы для подсказок перечитываются, когда меняются подключения.
+        App.Connections.Changed += SqlSchemas.Clear;
         Editor.ContextMenu = EditorMenu();
     }
 
@@ -199,7 +203,49 @@ public partial class QueriesView
 
     private void NewConnection_Click(object sender, RoutedEventArgs e) => Explorer.NewConnection(null);
 
-    private void RefreshConnections_Click(object sender, RoutedEventArgs e) => Explorer.RefreshAll();
+    private void RefreshConnections_Click(object sender, RoutedEventArgs e)
+    {
+        Explorer.RefreshAll();
+        // Обновили дерево — значит, ждут и свежих подсказок.
+        SqlSchemas.Clear();
+    }
+
+    /// <summary>
+    /// База активной вкладки для подсказок: её подключение и база, у «По регионам» — первый выбранный регион.
+    /// </summary>
+    private SqlCompletionTarget? CompletionTarget()
+    {
+        if (_active is not { IsChain: false } doc)
+            return null;
+        if (doc.Regional)
+        {
+            var template = doc.RegionDatabase.Trim();
+            var code = Regions.Selected.FirstOrDefault();
+            if (code is null || RegionDatabase.Validate(template) is not null)
+                return new SqlCompletionTarget(null, null, DbProvider.SqlServer, [], []);
+            return new SqlCompletionTarget(
+                $"region:{code}:{RegionDatabase.Resolve(template, code)}",
+                () => RegionTargets.Build(code, template) is { Target.Error: null } built
+                    ? built.Target.ConnectionString
+                    : throw new InvalidOperationException("Регион недоступен."),
+                DbProvider.SqlServer, [], []);
+        }
+
+        if (App.Connections.GetAll().FirstOrDefault(p => p.Id == doc.ConnectionId) is not { } profile)
+            return new SqlCompletionTarget(null, null, DbProvider.SqlServer, [], []);
+        return ProfileTarget(profile, EffectiveDatabase(doc), []);
+    }
+
+    /// <summary>Подсказки по базе подключения; «USE база» в тексте переключает на неё.</summary>
+    internal static SqlCompletionTarget ProfileTarget(DbConnectionProfile profile, string? database, IReadOnlyList<string> tempTables)
+    {
+        var effective = database ?? (profile.IsClusterLevel ? null : profile.Database);
+        return new SqlCompletionTarget(
+            $"{profile.Id:N}:{effective}",
+            () => DbExplorerPanel.ConnectionString(profile.Id, database),
+            profile.Provider, [], tempTables,
+            used => ProfileTarget(profile, used, tempTables));
+    }
 
     private void CollapseConnections_Click(object sender, RoutedEventArgs e) => Explorer.CollapseAll();
 

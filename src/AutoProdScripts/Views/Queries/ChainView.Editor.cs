@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Library;
+using AutoProdScripts.Core.Regions;
 using AutoProdScripts.Core.Sql;
 using AutoProdScripts.Editors;
 using AutoProdScripts.Themes;
@@ -30,6 +32,7 @@ public partial class ChainView
         _sqlTimer.Tick += (_, _) => SqlSettled();
         StepEditor.TextChanged += (_, _) => StepSqlChanged();
         SqlEditorCommands.Attach(StepEditor);
+        SqlCompletion.Attach(StepEditor, CompletionTarget);
         var menu = new ContextMenu();
         menu.Items.Add(new MenuItem { Header = "Вырезать", Command = ApplicationCommands.Cut });
         menu.Items.Add(new MenuItem { Header = "Копировать", Command = ApplicationCommands.Copy });
@@ -400,5 +403,41 @@ public partial class ChainView
         step.ConnectionName = string.Empty;
         step.RegionDatabase = string.Empty;
         Structural();
+    }
+
+    /// <summary>
+    /// База выбранного шага для подсказок: подключение и база шага (или скрипта), у шага по региону —
+    /// регион цепочки. #таблицы предыдущих шагов тоже подсказываются.
+    /// </summary>
+    private SqlCompletionTarget? CompletionTarget()
+    {
+        if (SelectedStep is not { } step)
+            return null;
+        var index = _chain.Steps.IndexOf(step);
+        var temps = _chain.Steps.Take(Math.Max(index, 0))
+            .Select(s => s.OutputTable.Trim())
+            .Where(t => t.StartsWith('#'))
+            .ToList();
+        var none = new SqlCompletionTarget(null, null, DbProvider.SqlServer, [], temps);
+        if ((step.Inline ?? FindScript(step.ScriptId)) is not { } script)
+            return none;
+
+        var template = step.EffectiveRegionDatabase(script).Trim();
+        if (template.Length > 0)
+        {
+            if (_regionCode is not { } code || RegionDatabase.Validate(template) is not null)
+                return none;
+            return none with
+            {
+                CacheKey = $"region:{code}:{RegionDatabase.Resolve(template, code)}",
+                ConnectionString = () => RegionTargets.Build(code, template) is { Target.Error: null } built
+                    ? built.Target.ConnectionString
+                    : throw new InvalidOperationException("Регион недоступен.")
+            };
+        }
+
+        if (StepProfile(step, script, App.Connections.GetAll()) is not { } profile)
+            return none;
+        return QueriesView.ProfileTarget(profile, step.Database.Length > 0 ? step.Database : null, temps);
     }
 }

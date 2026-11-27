@@ -1,0 +1,294 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using AutoProdScripts.Core.Completion;
+using AutoProdScripts.Core.Connections;
+using AutoProdScripts.Core.Explorer;
+using ICSharpCode.AvalonEdit;
+using ICSharpCode.AvalonEdit.CodeCompletion;
+using ICSharpCode.AvalonEdit.Document;
+using ICSharpCode.AvalonEdit.Editing;
+
+namespace AutoProdScripts.Editors;
+
+/// <summary>
+/// Откуда редактор берёт схему для подсказок.
+/// </summary>
+/// <param name="CacheKey">Одна база — один кэш: «подключение:база» или «регион:база».</param>
+/// <param name="ConnectionString">Вызывается только при загрузке схемы; null — подсказки без базы.</param>
+/// <param name="Variables">Параметры, известные снаружи текста.</param>
+/// <param name="TempTables">#таблицы, известные снаружи текста (результаты предыдущих шагов цепочки).</param>
+/// <param name="OnDatabase">Та же цель, но другая база — для «USE база» в тексте; null — USE не учитывается (регионы).</param>
+public sealed record SqlCompletionTarget(
+    string? CacheKey,
+    Func<string>? ConnectionString,
+    DbProvider Provider,
+    IReadOnlyList<string> Variables,
+    IReadOnlyList<string> TempTables,
+    Func<string, SqlCompletionTarget>? OnDatabase = null);
+
+/// <summary>Кэши схем баз для подсказок, общие для всех редакторов.</summary>
+public static class SqlSchemas
+{
+    private static readonly Dictionary<string, SqlSchemaCache> Caches = new(StringComparer.OrdinalIgnoreCase);
+
+    public static SqlSchemaCache? For(SqlCompletionTarget target)
+    {
+        if (target.CacheKey is null || target.ConnectionString is null)
+            return null;
+        if (!Caches.TryGetValue(target.CacheKey, out var cache))
+            Caches[target.CacheKey] = cache = new SqlSchemaCache(DbMetadata.For(target.Provider), target.ConnectionString);
+        return cache;
+    }
+
+    /// <summary>Забыть загруженные схемы: подключения изменились или дерево обновили.</summary>
+    public static void Clear() => Caches.Clear();
+}
+
+/// <summary>
+/// Автодополнение SQL в редакторе AvalonEdit: само при наборе слова, после «.», «@», «#»; Ctrl+Пробел — вручную.
+/// Логика подбора — в <see cref="SqlCompletionEngine"/>.
+/// </summary>
+public sealed class SqlCompletion
+{
+    private readonly TextEditor _editor;
+    private readonly Func<SqlCompletionTarget?> _target;
+    private CompletionWindow? _window;
+    private int _request;
+
+    private SqlCompletion(TextEditor editor, Func<SqlCompletionTarget?> target)
+    {
+        _editor = editor;
+        _target = target;
+        editor.TextArea.TextEntering += TextEntering;
+        editor.TextArea.TextEntered += TextEntered;
+        // Слово уже набрано целиком («NULL») — Enter переводит строку, а не подтверждает то же слово.
+        // На редакторе, а не на TextArea: окно подсказок перехватывает Enter у TextArea раньше нас.
+        editor.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || _window is not { } window
+                || window.CompletionList.SelectedItem is not { } selected
+                || window.EndOffset < window.StartOffset)
+                return;
+            var typed = editor.Document.GetText(window.StartOffset, window.EndOffset - window.StartOffset);
+            if (string.Equals(typed, selected.Text, StringComparison.OrdinalIgnoreCase))
+                window.Close();
+        };
+        editor.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                e.Handled = true;
+                _ = ShowAsync(explicitly: true);
+            }
+        };
+    }
+
+    public static void Attach(TextEditor editor, Func<SqlCompletionTarget?> target) => _ = new SqlCompletion(editor, target);
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '@' or '#' or '$';
+
+    private void TextEntering(object? sender, TextCompositionEventArgs e)
+    {
+        // Пробел, скобка, запятая — закрывают список, ничего не вставляя: вставка только по Enter, Tab или щелчку.
+        if (_window is not null && e.Text.Length > 0 && !IsWordChar(e.Text[0]) && e.Text[0] != '[')
+            _window.Close();
+    }
+
+    private void TextEntered(object? sender, TextCompositionEventArgs e)
+    {
+        if (e.Text.Length == 0)
+            return;
+        if (_window is not null)
+        {
+            // Ничего не подходит — список не нужен (и Enter не должен ничего вставить).
+            _editor.Dispatcher.BeginInvoke(() =>
+            {
+                if (_window is { } window && window.CompletionList.ListBox.Items.Count == 0)
+                    window.Close();
+            });
+            return;
+        }
+
+        var c = e.Text[0];
+        if (c is '.' or '@' or '#')
+        {
+            _ = ShowAsync(explicitly: false);
+            return;
+        }
+
+        // Само — только в начале слова, чтобы не открываться на каждой букве.
+        var caret = _editor.CaretOffset;
+        if ((char.IsLetter(c) || c == '_') && (caret < 2 || !IsWordChar(_editor.Document.GetCharAt(caret - 2))))
+            _ = ShowAsync(explicitly: false);
+    }
+
+    private async Task ShowAsync(bool explicitly)
+    {
+        var request = ++_request;
+        var context = SqlCompletionAnalyzer.Analyze(_editor.Text, _editor.CaretOffset);
+        if (context.Expect == SqlExpect.None)
+            return;
+
+        var target = _target();
+        if (context.UseDatabase is { } used && target?.OnDatabase is { } other)
+            target = other(used);
+        var schema = target is null ? null : SqlSchemas.For(target);
+        if (schema is not null && context.Expect is not (SqlExpect.Variable or SqlExpect.TempTable))
+        {
+            try
+            {
+                await schema.EnsureLoadedAsync();
+                var first = SqlCompletionEngine.Suggest(context, schema);
+                if (first.MissingColumns.Count > 0)
+                    await schema.LoadColumnsAsync(first.MissingColumns);
+            }
+            catch (Exception)
+            {
+                // Сервер недоступен или нет пароля — подсказываем то, что известно без базы.
+            }
+
+            // Пока грузили, пользователь мог набрать ещё: разбираем заново, по текущему тексту.
+            if (request != _request || !_editor.TextArea.IsKeyboardFocusWithin)
+                return;
+            context = SqlCompletionAnalyzer.Analyze(_editor.Text, _editor.CaretOffset);
+            if (context.Expect == SqlExpect.None)
+                return;
+        }
+
+        var result = SqlCompletionEngine.Suggest(
+            context, schema is { IsLoaded: true } ? schema : null, target?.Variables, target?.TempTables);
+        if (result.Items.Count == 0 || _window is not null)
+            return;
+
+        var bracket = context.Prefix.StartsWith('[');
+        var window = new CompletionWindow(_editor.TextArea)
+        {
+            StartOffset = context.WordStart,
+            CloseWhenCaretAtBeginning = !explicitly,
+            Width = 380,
+            MaxHeight = 320
+        };
+        foreach (var item in result.Items.OrderByDescending(i => i.Priority).ThenBy(i => i.Text, StringComparer.OrdinalIgnoreCase))
+            window.CompletionList.CompletionData.Add(new Data(item, bracket));
+        Theme(window);
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_window, window))
+                _window = null;
+        };
+        _window = window;
+        window.Show();
+        if (context.Prefix.Length > 0)
+            window.CompletionList.SelectItem(context.Prefix);
+        if (window.CompletionList.ListBox.Items.Count == 0)
+            window.Close();
+    }
+
+    private static void Theme(CompletionWindow window)
+    {
+        window.SetResourceReference(Control.BackgroundProperty, "MenuPopupBrush");
+        window.SetResourceReference(Control.BorderBrushProperty, "BorderBrush");
+        window.SetResourceReference(Control.ForegroundProperty, "FgBrush");
+        window.BorderThickness = new Thickness(1);
+        var list = window.CompletionList.ListBox;
+        if (list is null)
+        {
+            // Список создаётся вместе с шаблоном — оформляем после загрузки.
+            window.Loaded += (_, _) => Theme(window);
+            return;
+        }
+
+        list.Background = Brushes.Transparent;
+        list.BorderThickness = new Thickness(0);
+        list.SetResourceReference(Control.ForegroundProperty, "FgBrush");
+        list.ItemContainerStyle = ItemStyle;
+    }
+
+    // Свой шаблон строки: у стандартного выделение системного цвета, не по теме.
+    private static readonly Style ItemStyle = CreateItemStyle();
+
+    private static Style CreateItemStyle()
+    {
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.PaddingProperty, new Thickness(6, 2, 6, 2));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
+        border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background")
+        {
+            RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent
+        });
+        border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+
+        var style = new Style(typeof(ListBoxItem));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("FgBrush")));
+        style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(ListBoxItem)) { VisualTree = border }));
+        var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
+        selected.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension("SelectionBrush")));
+        selected.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("OnSelectionBrush")));
+        style.Triggers.Add(selected);
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension("HoverBrush")));
+        style.Triggers.Add(hover);
+        return style;
+    }
+
+    private sealed class Data : ICompletionData
+    {
+        private readonly string _insert;
+
+        public Data(SqlCompletionItem item, bool bracket)
+        {
+            // Начато «[Имя» — фильтруем и вставляем в скобках.
+            Text = bracket ? "[" + item.Text : item.Text;
+            _insert = bracket ? "[" + item.Text.Replace("]", "]]") + "]" : item.Insert;
+            Priority = item.Priority;
+            // Подпись уже в строке списка; отдельная всплывающая подсказка не нужна.
+            Description = null;
+            Content = Row(item);
+        }
+
+        public ImageSource? Image => null;
+        public string Text { get; }
+        public object Content { get; }
+        public object? Description { get; }
+        public double Priority { get; }
+
+        public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs) =>
+            textArea.Document.Replace(completionSegment, _insert);
+
+        private static FrameworkElement Row(SqlCompletionItem item)
+        {
+            var glyph = new TextBlock { Text = Glyph(item.Kind), Width = 18, TextAlignment = TextAlignment.Center };
+            glyph.SetResourceReference(TextBlock.ForegroundProperty, item.Kind == SqlCompletionKind.Keyword ? "FgMutedBrush" : "FgInfoBrush");
+            var detail = new TextBlock { Text = item.Detail ?? string.Empty, Margin = new Thickness(12, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+            detail.SetResourceReference(TextBlock.ForegroundProperty, "FgMutedBrush");
+            DockPanel.SetDock(detail, Dock.Right);
+            var name = new TextBlock { Text = item.Text, TextTrimming = TextTrimming.CharacterEllipsis };
+            var row = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(glyph, Dock.Left);
+            row.Children.Add(glyph);
+            row.Children.Add(detail);
+            row.Children.Add(name);
+            return row;
+        }
+
+        private static string Glyph(SqlCompletionKind kind) => kind switch
+        {
+            SqlCompletionKind.Table => "▦",
+            SqlCompletionKind.View => "◫",
+            SqlCompletionKind.TableFunction or SqlCompletionKind.Function => "ƒ",
+            SqlCompletionKind.Synonym => "↪",
+            SqlCompletionKind.Procedure => "▷",
+            SqlCompletionKind.Column => "▪",
+            SqlCompletionKind.Alias => "≡",
+            SqlCompletionKind.Schema => "◇",
+            SqlCompletionKind.Database => "◉",
+            SqlCompletionKind.Variable => "@",
+            SqlCompletionKind.TempTable => "#",
+            SqlCompletionKind.CommonTable => "◌",
+            _ => "·"
+        };
+    }
+}
