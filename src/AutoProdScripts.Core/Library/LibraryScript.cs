@@ -11,6 +11,9 @@ public sealed class ScriptParameter
     /// <summary>Задаётся только явно в свойствах; введённые при запуске значения сюда не попадают.</summary>
     public string? DefaultValue { get; set; }
 
+    /// <summary>Условный параметр по умолчанию выключен: его строки не попадают в запрос, пока его не включат.</summary>
+    public bool OffByDefault { get; set; }
+
     public ScriptParameter Clone() => (ScriptParameter)MemberwiseClone();
 }
 

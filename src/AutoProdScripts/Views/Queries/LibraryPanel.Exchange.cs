@@ -15,9 +15,10 @@ public partial class LibraryPanel
     /// <summary>Перед экспортом даёт сохранить открытую запись; false — отменить экспорт.</summary>
     public Func<bool>? BeforeExport { get; set; }
 
-    private void Import_Click(object sender, RoutedEventArgs e) => ImportRequested?.Invoke();
+    public void Import() => ImportRequested?.Invoke();
 
-    private void ExportAll_Click(object sender, RoutedEventArgs e) => Export(
+    /// <summary>Вся библиотека в один файл.</summary>
+    public void ExportAll() => Export(
         () => App.Library.GetAll().Select(s => s.Id).Concat(App.Library.GetChains().Select(c => c.Id)),
         $"library_{DateTime.Now:yyyyMMdd}");
 

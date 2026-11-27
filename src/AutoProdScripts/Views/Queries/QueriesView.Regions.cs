@@ -56,20 +56,15 @@ public partial class QueriesView
         var template = RegionTemplateBox.Text.Trim();
         var profiles = codes.Select(code => RegionTargets.Build(code, template).Profile).OfType<DbConnectionProfile>().ToList();
 
-        // Показываем самую опасную среду из выбранных.
-        // Группы кластеров выбранных регионов.
-        var connections = App.Connections.GetAll();
-        ShowGroups(codes
-            .Select(code => App.Regions.GetAll().FirstOrDefault(r => string.Equals(r.Code, code, StringComparison.OrdinalIgnoreCase)))
-            .Select(r => r is null ? null : ScriptConnection.Resolve(r.ConnectionId, r.ConnectionName, connections))
-            .OfType<DbConnectionProfile>()
-            .Select(ConnectionUi.GroupOf));
-        GroupBadge.ToolTip = string.Join(Environment.NewLine, profiles.Select(p => $"{p.Database} · {p.Server}"));
+        // Базы регионов текстом не выводятся — только в подсказке; на виду остаётся лишь ошибка шаблона.
+        RegionTemplateBox.ToolTip = profiles.Count > 0
+            ? string.Join(Environment.NewLine, profiles.Select(p => $"{p.Database} · {p.Server}"))
+            : "KMIS → KMIS_ast";
 
         var problem = RegionDatabase.Validate(template);
-        TargetText.Text = problem ?? string.Join(", ", codes.Select(c => RegionDatabase.Resolve(template, c)));
-        TargetText.ToolTip = TargetText.Text;
-        TargetText.SetResourceReference(TextBlock.ForegroundProperty, problem is null ? "FgInfoBrush" : "WarnBrush");
+        TargetText.Text = problem ?? string.Empty;
+        TargetText.ToolTip = problem;
+        TargetText.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private async Task RunRegionsAsync(QueryDocument doc, string sql, SqlAnalysis analysis, int maxRows, bool selection)

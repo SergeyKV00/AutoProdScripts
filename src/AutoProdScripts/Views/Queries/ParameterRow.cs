@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using AutoProdScripts.Core.Execution;
 using AutoProdScripts.Core.Library;
+using AutoProdScripts.Core.Sql;
 
 namespace AutoProdScripts.Views.Queries;
 
@@ -28,6 +29,19 @@ internal sealed class ParameterRow
         TextTrimming = TextTrimming.CharacterEllipsis
     };
     private readonly ToggleButton _isNull = new() { Content = "NULL", ToolTip = "Передать NULL вместо значения" };
+    private readonly ToggleButton _include = new()
+    {
+        Content = "Включено",
+        IsChecked = true,
+        Margin = new Thickness(6, 0, 0, 0),
+        // Одна высота у параметра (рядом с полем) и у переключателя (в строке названия).
+        Height = 28,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+        ToolTip = "Условный параметр (пометка «--?»): выключите, чтобы его строки не попали в запрос"
+    };
+    private bool _optional;
+    private readonly bool _isSwitch;
     private readonly TextBlock _remark = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
 
     /// <param name="kindChanged">null — тип здесь не выбирается (у цепочки он задан в настройке).</param>
@@ -35,6 +49,7 @@ internal sealed class ParameterRow
     public ParameterRow(string name, Action? kindChanged, Action submit)
     {
         _name = name;
+        _isSwitch = ConditionalFragments.IsSwitch(name);
         _title.Text = name;
         _title.SetResourceReference(TextBlock.ForegroundProperty, "FgBrush");
         _technicalName.Text = name;
@@ -46,6 +61,7 @@ internal sealed class ParameterRow
         _kind.Margin = new Thickness(8, 0, 0, 0);
         _placeholder.SetResourceReference(TextBlock.ForegroundProperty, "FgMutedBrush");
         _isNull.SetResourceReference(FrameworkElement.StyleProperty, "ChipToggle");
+        _include.SetResourceReference(FrameworkElement.StyleProperty, "ChipToggle");
 
         _value.TextChanged += (_, _) => Check();
         _value.KeyDown += (_, e) =>
@@ -57,6 +73,8 @@ internal sealed class ParameterRow
         };
         _isNull.Checked += (_, _) => Check();
         _isNull.Unchecked += (_, _) => Check();
+        _include.Checked += (_, _) => IncludeChanged();
+        _include.Unchecked += (_, _) => IncludeChanged();
         _kind.SelectionChanged += (_, e) =>
         {
             e.Handled = true;
@@ -79,19 +97,62 @@ internal sealed class ParameterRow
         field.Children.Add(_placeholder);
 
         var input = new DockPanel { Margin = new Thickness(0, 5, 0, 0) };
+        DockPanel.SetDock(_include, Dock.Right);
         DockPanel.SetDock(_isNull, Dock.Right);
+        input.Children.Add(_include);
         input.Children.Add(_isNull);
         input.Children.Add(field);
 
         var panel = new StackPanel { Tag = name, Margin = new Thickness(0, 6, 0, 8) };
-        panel.Children.Add(header);
-        panel.Children.Add(input);
-        panel.Children.Add(_remark);
+        if (_isSwitch)
+        {
+            // Переключатель без значения: только название и «Включено».
+            _include.Visibility = Visibility.Visible;
+            _include.ToolTip = "Переключатель (пометка «--? " + name + "»): выключите, чтобы его строки не попали в запрос";
+            header.Children.Remove(type);
+            input.Children.Remove(_include);
+            DockPanel.SetDock(_include, Dock.Right);
+            header.Children.Insert(0, _include);
+            panel.Children.Add(header);
+        }
+        else
+        {
+            panel.Children.Add(header);
+            panel.Children.Add(input);
+            panel.Children.Add(_remark);
+        }
+
         Element = panel;
         Check();
     }
 
     public FrameworkElement Element { get; }
+
+    /// <summary>Пользователь включил или выключил условный параметр.</summary>
+    public event Action? IncludedChanged;
+
+    /// <summary>Параметр стоит только в условных частях скрипта («--?») — его можно выключить.</summary>
+    public bool IsOptional
+    {
+        get => _optional;
+        set
+        {
+            if (_optional == value)
+                return;
+            _optional = value;
+            _include.Visibility = value || _isSwitch ? Visibility.Visible : Visibility.Collapsed;
+            Check();
+        }
+    }
+
+    /// <summary>Параметр участвует в запросе. Обязательный — всегда.</summary>
+    public bool IsIncluded
+    {
+        get => !_optional || _include.IsChecked == true;
+        set => _include.IsChecked = value;
+    }
+
+    public string Name => _name;
 
     public SqlParameterKind Kind => ParameterKinds.At(_kind.SelectedIndex);
 
@@ -126,20 +187,29 @@ internal sealed class ParameterRow
 
     public SqlParameterValue Value() => new(_name, Kind, Text);
 
+    private void IncludeChanged()
+    {
+        Check();
+        IncludedChanged?.Invoke();
+    }
+
     private void Check()
     {
+        var excluded = !IsIncluded;
         var isNull = _isNull.IsChecked == true;
         var kind = Kind;
         _kindText.Content = ParameterKinds.Options[ParameterKinds.IndexOf(kind)];
-        _value.IsEnabled = !isNull;
-        _placeholder.Text = isNull ? "будет передан NULL" : Hint(kind);
-        _placeholder.Visibility = isNull || _value.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        // При NULL введённый текст не показываем поверх подсказки.
-        _value.Opacity = isNull ? 0.35 : 1;
-        if (isNull && _value.Text.Length > 0)
+        _value.IsEnabled = !isNull && !excluded;
+        _isNull.IsEnabled = !excluded;
+        _placeholder.Text = excluded ? "не учитывается: строки с ним убраны из запроса"
+            : isNull ? "будет передан NULL" : Hint(kind);
+        _placeholder.Visibility = excluded || isNull || _value.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // При NULL или выключенном параметре введённый текст не показываем поверх подсказки.
+        _value.Opacity = isNull || excluded ? 0.35 : 1;
+        if ((isNull || excluded) && _value.Text.Length > 0)
             _placeholder.Visibility = Visibility.Collapsed;
 
-        var (remark, brush) = Remark(kind, isNull);
+        var (remark, brush) = excluded ? (string.Empty, "FgMutedBrush") : Remark(kind, isNull);
         _remark.Text = remark;
         _remark.Visibility = remark.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _remark.Margin = new Thickness(0, 3, 0, 0);

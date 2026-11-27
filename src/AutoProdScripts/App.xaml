@@ -70,6 +70,30 @@
       </Setter>
     </Style>
 
+    <!-- «Отмена» запроса: свой цвет, чтобы не путать с «Выполнить». -->
+    <Style x:Key="StopButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource StopBrush}"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="3"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="{DynamicResource StopHoverBrush}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.5"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="Background" Value="{DynamicResource InputBrush}"/>
       <Setter Property="Foreground" Value="{DynamicResource FgBrush}"/>
@@ -407,9 +431,17 @@
                       Background="{TemplateBinding Background}"
                       Padding="{TemplateBinding Padding}"
                       CornerRadius="3">
-                <ContentPresenter ContentSource="Header"
-                                  RecognizesAccessKey="True"
-                                  VerticalAlignment="Center"/>
+                <DockPanel>
+                  <!-- Отметка у пунктов с галочкой (IsCheckable): место под неё есть, даже если не отмечено. -->
+                  <TextBlock x:Name="Check" Text="✓" Width="18" Visibility="Collapsed" VerticalAlignment="Center"
+                             FontWeight="SemiBold"/>
+                  <!-- Стрелка у пункта с подменю. -->
+                  <TextBlock x:Name="Arrow" DockPanel.Dock="Right" Text="›" Margin="12,0,0,0" Visibility="Collapsed"
+                             VerticalAlignment="Center"/>
+                  <ContentPresenter ContentSource="Header"
+                                    RecognizesAccessKey="True"
+                                    VerticalAlignment="Center"/>
+                </DockPanel>
               </Border>
               <Popup x:Name="PART_Popup"
                      Placement="Right"
@@ -433,6 +465,15 @@
               </Trigger>
               <Trigger Property="Role" Value="TopLevelItem">
                 <Setter Property="Padding" Value="10,6"/>
+              </Trigger>
+              <Trigger Property="Role" Value="SubmenuHeader">
+                <Setter TargetName="Arrow" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsCheckable" Value="True">
+                <Setter TargetName="Check" Property="Visibility" Value="Hidden"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
               </Trigger>
               <Trigger Property="IsHighlighted" Value="True">
                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SelectionBrush}"/>

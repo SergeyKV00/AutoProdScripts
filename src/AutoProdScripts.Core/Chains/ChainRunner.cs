@@ -42,6 +42,9 @@ public sealed class ChainRunRequest
     /// <summary>Бросает <see cref="InvalidOperationException"/>, если подключения нет.</summary>
     public required Func<ChainStep, LibraryScript, StepConnection> Connect { get; init; }
 
+    /// <summary>Выключенные условные общие параметры: их части в скриптах шагов не выполняются.</summary>
+    public IReadOnlySet<string> Disabled { get; init; } = new HashSet<string>();
+
     /// <summary>Значения общих параметров по именам; null — это NULL.</summary>
     public IReadOnlyDictionary<string, string?> Values { get; init; } = new Dictionary<string, string?>();
 
@@ -65,7 +68,7 @@ public static class ChainRunner
         IProgress<ChainStepResult>? progress,
         CancellationToken cancellationToken)
     {
-        var plan = ChainPlan.Build(request.Chain, request.FindScript);
+        var plan = ChainPlan.Build(request.Chain, request.FindScript, request.Disabled);
         if (!plan.IsValid)
             throw new InvalidOperationException(string.Join(Environment.NewLine, plan.Problems));
 

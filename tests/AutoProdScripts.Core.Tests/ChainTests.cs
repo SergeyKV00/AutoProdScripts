@@ -59,6 +59,71 @@ public class ChainTests
     }
 
     [Fact]
+    public void OptionalParameterIsCutFromEveryStep()
+    {
+        var chain = Chain(
+            Step("SELECT 1 AS a\nWHERE @mo = 1\n  AND @iin = 'x' --?"),
+            Step("SELECT 2 AS b\nWHERE 1 = 1\n  AND @iin = 'y' --?"));
+
+        var plan = Plan(chain);
+        Assert.True(plan.IsValid, string.Join("; ", plan.Problems));
+        Assert.Equal(["@iin"], plan.OptionalParameters);
+
+        var off = ChainPlan.Build(chain, id => _scripts.GetValueOrDefault(id), new HashSet<string>(["@IIN"]));
+        Assert.True(off.IsValid, string.Join("; ", off.Problems));
+        // Выключенный параметр остаётся в списке общих, но в шаги не передаётся.
+        Assert.Equal(["@mo", "@iin"], off.CommonParameters.Select(p => p.Name));
+        Assert.All(off.Steps, s => Assert.DoesNotContain(s.Inputs, i => i.Parameter == "@iin"));
+        Assert.DoesNotContain("@iin", off.Steps[0].Script.Sql);
+        // Скрипт библиотеки при этом не меняется.
+        Assert.Contains("@iin", _scripts[chain.Steps[0].ScriptId].Sql);
+    }
+
+    [Fact]
+    public void SwitchIsCommonAndNeverPassedToServer()
+    {
+        var chain = Chain(
+            Step("SELECT 1 AS a\nWHERE 1 = 1\n  AND x = 1 --? #Only#"),
+            Step("SELECT 2 AS b\nWHERE 1 = 1\n  AND y = 2 --? #only#"));
+
+        var plan = Plan(chain);
+        Assert.True(plan.IsValid, string.Join("; ", plan.Problems));
+        Assert.Equal(["#Only#"], plan.CommonParameters.Select(p => p.Name));
+        Assert.Equal(["#Only#"], plan.OptionalParameters);
+        Assert.All(plan.Steps, s => Assert.Empty(s.Inputs));
+
+        var off = ChainPlan.Build(chain, id => _scripts.GetValueOrDefault(id), new HashSet<string>(["#ONLY#"]));
+        Assert.True(off.IsValid, string.Join("; ", off.Problems));
+        Assert.DoesNotContain("x = 1", off.Steps[0].Script.Sql);
+        Assert.DoesNotContain("y = 2", off.Steps[1].Script.Sql);
+    }
+
+    [Fact]
+    public void ParameterRequiredInOneStepIsNotOptional()
+    {
+        var chain = Chain(
+            Step("SELECT 1 AS a WHERE @iin = 'x' --?"),
+            Step("SELECT @iin AS b"));
+        Assert.Empty(Plan(chain).OptionalParameters);
+    }
+
+    [Fact]
+    public void StepThatBreaksWithoutOptionalIsRejectedBeforeRun()
+    {
+        var plan = Plan(Chain(Step("SELECT * FROM dbo.T WHERE\n  x = @a --?")));
+        Assert.False(plan.IsValid);
+        Assert.Contains("если выключить @a", plan.Problems[0]);
+    }
+
+    [Fact]
+    public void BadMarkupIsAProblem()
+    {
+        var plan = Plan(Chain(Step("SELECT 1\n--?{\nWHERE x = @a")));
+        Assert.False(plan.IsValid);
+        Assert.Contains("не закрыта", plan.Problems[0]);
+    }
+
+    [Fact]
     public void BoundParametersAreNotAsked()
     {
         var first = Step("SELECT 1 AS Id", output: "#people");
@@ -274,7 +339,7 @@ public sealed class ChainStorageTests : IDisposable
     {
         var library = new ScriptLibrary(_directory);
         var script = library.Save(new LibraryScript { Name = "A", Sql = "SELECT 1" });
-        var step = new ChainStep { ScriptId = script.Id, EmptyMessage = "нет", Bindings = [new ChainBinding { Parameter = "@a" }] };
+        var step = new ChainStep { ScriptId = script.Id, EmptyMessage = "нет", Database = " Kmis_ast ", Bindings = [new ChainBinding { Parameter = "@a" }] };
         var chain = library.SaveChain(new LibraryChain { Name = "A", Group = "g", Steps = [step] });
         library.SetFavorite(chain.Id, true);
         library.MarkRun(chain.Id);
@@ -283,6 +348,9 @@ public sealed class ChainStorageTests : IDisposable
 
         var loaded = Assert.Single(reloaded.GetChains());
         Assert.Equal("нет", Assert.Single(loaded.Steps).EmptyMessage);
+        Assert.Equal("Kmis_ast", loaded.Steps[0].Database);
+        Assert.Equal("Kmis_ast", loaded.Clone().Steps[0].Database);
+        Assert.Equal(string.Empty, new ChainStep { Database = null! }.Database);
         Assert.True(reloaded.IsFavorite(loaded.Id));
         Assert.NotNull(reloaded.LastRun(loaded.Id));
         Assert.Equal(["g"], reloaded.Groups());

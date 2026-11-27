@@ -1,15 +1,17 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Explorer;
 using AutoProdScripts.Core.Workspace;
+using AutoProdScripts.Editors;
 
 namespace AutoProdScripts.Views.Queries;
 
-/// <summary>Левая панель: открытые редакторы, навигатор подключений и библиотека; база вкладки.</summary>
+/// <summary>Левая панель: секции «Открытые редакторы», «Подключения», «Библиотека»; база вкладки.</summary>
 public partial class QueriesView
 {
     private readonly DispatcherTimer _explorerTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -29,8 +31,7 @@ public partial class QueriesView
         Explorer.OpenSqlRequested += request => _ = OpenSqlAsync(request);
         Explorer.Initialize(_explorerState);
 
-        ShowExplorerView(_explorerState.View);
-        ShowOpenEditors(!_explorerState.OpenEditorsCollapsed);
+        LayoutExplorer();
 
         App.Connections.Changed += () => _databaseLists.Clear();
         Editor.PreviewKeyDown += (_, e) =>
@@ -41,6 +42,7 @@ public partial class QueriesView
                 _ = ShowInExplorerAsync();
             }
         };
+        SqlEditorCommands.Attach(Editor);
         Editor.ContextMenu = EditorMenu();
     }
 
@@ -50,8 +52,6 @@ public partial class QueriesView
         if (!_initialized)
             return;
         Explorer.ExportState(_explorerState);
-        _explorerState.View = LibraryViewButton.IsChecked == true ? ExplorerView.Library : ExplorerView.Connections;
-        _explorerState.OpenEditorsCollapsed = OpenEditorsList.Visibility != Visibility.Visible;
         try
         {
             App.ExplorerStates.Save(_explorerState);
@@ -68,32 +68,161 @@ public partial class QueriesView
         _explorerTimer.Start();
     }
 
-    // ---------- заголовок панели ----------
+    // ---------- секции ----------
+
+    private bool IsSectionVisible(ExplorerSection section) => !_explorerState.HiddenSections.Contains(section);
+
+    /// <summary>
+    /// Раскладка секций: развёрнутые «Подключения» и «Библиотека» делят высоту (между ними — сплиттер),
+    /// свёрнутая секция занимает только заголовок.
+    /// </summary>
+    private void LayoutExplorer()
+    {
+        static Visibility Show(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+        var state = _explorerState;
+
+        OpenEditorsSection.Visibility = Show(IsSectionVisible(ExplorerSection.OpenEditors));
+        OpenEditorsList.Visibility = Show(!state.OpenEditorsCollapsed);
+        ConnectionsSection.Visibility = Show(IsSectionVisible(ExplorerSection.Connections));
+        Explorer.Visibility = Show(!state.ConnectionsCollapsed);
+        LibrarySection.Visibility = Show(IsSectionVisible(ExplorerSection.Library));
+        Library.Visibility = Show(!state.LibraryCollapsed);
+
+        var connections = IsSectionVisible(ExplorerSection.Connections) && !state.ConnectionsCollapsed;
+        var library = IsSectionVisible(ExplorerSection.Library) && !state.LibraryCollapsed;
+        var both = connections && library;
+        var rows = ExplorerRoot.RowDefinitions;
+        rows[2].Height = connections ? new GridLength(both ? 1 - state.LibraryShare : 1, GridUnitType.Star) : GridLength.Auto;
+        rows[4].Height = library ? new GridLength(both ? state.LibraryShare : 1, GridUnitType.Star) : GridLength.Auto;
+        rows[2].MinHeight = connections ? 80 : 0;
+        rows[4].MinHeight = library ? 80 : 0;
+        ExplorerSplitter.Visibility = Show(both);
+
+        ConnectionsTitle.Text = Arrow(state.ConnectionsCollapsed) + "ПОДКЛЮЧЕНИЯ";
+        LibraryTitle.Text = Arrow(state.LibraryCollapsed) + "БИБЛИОТЕКА";
+        UpdateOpenEditorsTitle();
+    }
+
+    private static string Arrow(bool collapsed) => collapsed ? "▸ " : "▾ ";
+
+    private void UpdateOpenEditorsTitle() =>
+        OpenEditorsTitle.Text = Arrow(_explorerState.OpenEditorsCollapsed) + $"ОТКРЫТЫЕ РЕДАКТОРЫ ({_documents.Count})";
+
+    private void OpenEditorsToggle_Click(object sender, RoutedEventArgs e) =>
+        ChangeExplorer(s => s.OpenEditorsCollapsed = !s.OpenEditorsCollapsed);
+
+    private void ConnectionsToggle_Click(object sender, RoutedEventArgs e) =>
+        ChangeExplorer(s => s.ConnectionsCollapsed = !s.ConnectionsCollapsed);
+
+    private void LibraryToggle_Click(object sender, RoutedEventArgs e) =>
+        ChangeExplorer(s => s.LibraryCollapsed = !s.LibraryCollapsed);
+
+    private void ChangeExplorer(Action<ExplorerState> change)
+    {
+        change(_explorerState);
+        LayoutExplorer();
+        ScheduleExplorerSave();
+    }
+
+    private void ExplorerSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        var rows = ExplorerRoot.RowDefinitions;
+        var total = rows[2].ActualHeight + rows[4].ActualHeight;
+        if (total <= 0)
+            return;
+        ChangeExplorer(s => s.LibraryShare = Math.Clamp(rows[4].ActualHeight / total, 0.1, 0.9));
+    }
+
+    /// <summary>Показать и развернуть секцию — например, перед переходом к объекту в дереве.</summary>
+    private void RevealSection(ExplorerSection section) => ChangeExplorer(s =>
+    {
+        s.HiddenSections.Remove(section);
+        if (section == ExplorerSection.Connections)
+            s.ConnectionsCollapsed = false;
+        else if (section == ExplorerSection.Library)
+            s.LibraryCollapsed = false;
+        else
+            s.OpenEditorsCollapsed = false;
+    });
+
+    /// <summary>
+    /// Пункты «Вид → Explorer» и меню «⋯» панели: какие секции показывать и настройки дерева подключений.
+    /// </summary>
+    public IEnumerable<Control> ExplorerMenuItems()
+    {
+        var sections = new (ExplorerSection Section, string Title)[]
+        {
+            (ExplorerSection.OpenEditors, "Открытые редакторы"),
+            (ExplorerSection.Connections, "Подключения"),
+            (ExplorerSection.Library, "Библиотека")
+        };
+        yield return new MenuItem { Header = "Секции", IsEnabled = false };
+        foreach (var (section, title) in sections)
+        {
+            var item = new MenuItem { Header = title, IsCheckable = true, IsChecked = IsSectionVisible(section), StaysOpenOnClick = true };
+            item.Click += (_, _) =>
+            {
+                if (!item.IsChecked && sections.Count(x => IsSectionVisible(x.Section)) <= 1)
+                {
+                    // Последнюю секцию не скрываем: пустая панель бесполезна.
+                    item.IsChecked = true;
+                    return;
+                }
+
+                ChangeExplorer(s =>
+                {
+                    if (item.IsChecked)
+                        s.HiddenSections.Remove(section);
+                    else if (!s.HiddenSections.Contains(section))
+                        s.HiddenSections.Add(section);
+                });
+            };
+            yield return item;
+        }
+
+        yield return new Separator();
+        foreach (var item in ConnectionSettingsItems())
+            yield return item;
+    }
+
+    private void ExplorerMenu_Click(object sender, RoutedEventArgs e) => ShowMenu(ExplorerMenuButton, ExplorerMenuItems());
+
+    private static void ShowMenu(FrameworkElement target, IEnumerable<Control> items)
+    {
+        var menu = new ContextMenu { PlacementTarget = target };
+        foreach (var item in items)
+            menu.Items.Add(item);
+        menu.IsOpen = true;
+    }
+
+    // ---------- секция «Подключения» ----------
 
     private void NewConnection_Click(object sender, RoutedEventArgs e) => Explorer.NewConnection(null);
 
-    private void RefreshExplorer_Click(object sender, RoutedEventArgs e)
-    {
-        if (LibraryViewButton.IsChecked == true)
-            Library.Initialize();
-        else
-            Explorer.RefreshAll();
-    }
+    private void RefreshConnections_Click(object sender, RoutedEventArgs e) => Explorer.RefreshAll();
 
-    private void CollapseExplorer_Click(object sender, RoutedEventArgs e)
-    {
-        if (LibraryViewButton.IsChecked == true)
-            Library.CollapseAll();
-        else
-            Explorer.CollapseAll();
-    }
+    private void CollapseConnections_Click(object sender, RoutedEventArgs e) => Explorer.CollapseAll();
 
-    private void ExplorerSettings_Click(object sender, RoutedEventArgs e)
+    private void ExplorerSettings_Click(object sender, RoutedEventArgs e) =>
+        ShowMenu(ExplorerSettingsButton, ConnectionSettingsItems());
+
+    private IEnumerable<Control> ConnectionSettingsItems()
     {
-        var menu = new ContextMenu { PlacementTarget = ExplorerSettingsButton };
         var system = new MenuItem { Header = "Скрывать системные объекты", IsCheckable = true, IsChecked = Explorer.HideSystemObjects };
         system.Click += (_, _) => Explorer.HideSystemObjects = system.IsChecked;
-        menu.Items.Add(system);
+        yield return system;
+        var databaseConnections = new MenuItem
+        {
+            Header = "Скрывать подключения к базе",
+            IsCheckable = true,
+            IsChecked = Explorer.HideDatabaseConnections,
+            ToolTip = "Показывать в дереве только подключения к кластерам"
+        };
+        databaseConnections.Click += (_, _) => Explorer.HideDatabaseConnections = databaseConnections.IsChecked;
+        yield return databaseConnections;
+        var unavailable = new MenuItem { Header = "Скрывать базы без доступа", IsCheckable = true, IsChecked = Explorer.HideUnavailableDatabases };
+        unavailable.Click += (_, _) => Explorer.HideUnavailableDatabases = unavailable.IsChecked;
+        yield return unavailable;
 
         var kinds = new MenuItem { Header = "Показывать объекты" };
         foreach (var folder in SqlServerMetadata.Instance.DatabaseFolders)
@@ -104,44 +233,36 @@ public partial class QueriesView
             kinds.Items.Add(item);
         }
 
-        menu.Items.Add(kinds);
-        menu.Items.Add(new Separator());
+        yield return kinds;
+        yield return new Separator();
         var connections = new MenuItem { Header = "Подключения и регионы…" };
         connections.Click += (_, _) => ShowConnections();
-        menu.Items.Add(connections);
-        menu.IsOpen = true;
+        yield return connections;
     }
 
-    private void ExplorerView_Click(object sender, RoutedEventArgs e)
+    // ---------- секция «Библиотека» ----------
+
+    private void LibraryMenu_Click(object sender, RoutedEventArgs e)
     {
-        ShowExplorerView(LibraryViewButton.IsChecked == true ? ExplorerView.Library : ExplorerView.Connections);
-        ScheduleExplorerSave();
-    }
+        MenuItem Item(string header, Action action, string? tip = null)
+        {
+            var item = new MenuItem { Header = header, ToolTip = tip };
+            item.Click += (_, _) => action();
+            return item;
+        }
 
-    private void ShowExplorerView(ExplorerView view)
-    {
-        var library = view == ExplorerView.Library;
-        LibraryViewButton.IsChecked = library;
-        ConnectionsViewButton.IsChecked = !library;
-        Library.Visibility = library ? Visibility.Visible : Visibility.Collapsed;
-        Explorer.Visibility = library ? Visibility.Collapsed : Visibility.Visible;
+        ShowMenu(LibraryMenuButton,
+        [
+            Item("Новый скрипт", NewTab),
+            Item("Новая цепочка", Library.NewChain, "Новая цепочка скриптов"),
+            new Separator(),
+            Item("Импорт…", Library.Import, "Загрузить скрипты и цепочки из файла"),
+            Item("Экспорт всего…", Library.ExportAll, "Вся библиотека в один файл"),
+            new Separator(),
+            Item("Обновить", Library.Reload),
+            Item("Свернуть все группы", Library.CollapseAll)
+        ]);
     }
-
-    private void OpenEditorsToggle_Click(object sender, RoutedEventArgs e)
-    {
-        ShowOpenEditors(OpenEditorsList.Visibility != Visibility.Visible);
-        ScheduleExplorerSave();
-    }
-
-    private void ShowOpenEditors(bool show)
-    {
-        OpenEditorsList.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        UpdateOpenEditorsTitle();
-    }
-
-    private void UpdateOpenEditorsTitle() =>
-        OpenEditorsTitle.Text = (OpenEditorsList.Visibility == Visibility.Visible ? "▾ " : "▸ ")
-                                + $"ОТКРЫТЫЕ РЕДАКТОРЫ ({_documents.Count})";
 
     // ---------- открытие из дерева ----------
 
@@ -274,6 +395,9 @@ public partial class QueriesView
         menu.Items.Add(new MenuItem { Header = "Копировать", Command = ApplicationCommands.Copy });
         menu.Items.Add(new MenuItem { Header = "Вставить", Command = ApplicationCommands.Paste });
         menu.Items.Add(new Separator());
+        foreach (var item in SqlEditorCommands.MenuItems(Editor))
+            menu.Items.Add(item);
+        menu.Items.Add(new Separator());
         var reveal = new MenuItem { Header = "Показать в Explorer", InputGestureText = "F12" };
         reveal.Click += (_, _) => _ = ShowInExplorerAsync();
         menu.Items.Add(reveal);
@@ -367,8 +491,7 @@ public partial class QueriesView
                 return;
             }
 
-            ShowExplorerView(ExplorerView.Connections);
-            ScheduleExplorerSave();
+            RevealSection(ExplorerSection.Connections);
             if (!await Explorer.RevealAsync(profile.Id, database, found))
                 results.Summary = $"«{found.DisplayName}» есть в базе, но скрыт в дереве (фильтр, системные объекты или вложенный объект).";
         }

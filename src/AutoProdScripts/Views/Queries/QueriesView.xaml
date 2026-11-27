@@ -10,77 +10,121 @@
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
-    <!-- Explorer: открытые редакторы, затем «Подключения» или «Библиотека». -->
-    <DockPanel Grid.Column="0" Background="{DynamicResource PanelBrush}">
-      <DockPanel DockPanel.Dock="Top" Margin="8,8,4,4">
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-          <Button Content="＋" Click="NewConnection_Click" Margin="0" Padding="7,2" Style="{StaticResource ToolbarButton}"
-                  ToolTip="Новое подключение"/>
-          <Button Content="⟳" Click="RefreshExplorer_Click" Margin="0" Padding="7,2" Style="{StaticResource ToolbarButton}"
-                  ToolTip="Обновить дерево объектов"/>
-          <Button Content="⊟" Click="CollapseExplorer_Click" Margin="0" Padding="7,2" Style="{StaticResource ToolbarButton}"
-                  ToolTip="Свернуть все узлы"/>
-          <Button x:Name="ExplorerSettingsButton" Content="⚙" Click="ExplorerSettings_Click" Margin="0" Padding="7,2"
-                  Style="{StaticResource ToolbarButton}" ToolTip="Настройки отображения"/>
-        </StackPanel>
+    <!-- Explorer на всю высоту: три независимые сворачиваемые секции (видимость — Вид → Explorer). -->
+    <Grid x:Name="ExplorerRoot" Grid.Column="0" Background="{DynamicResource PanelBrush}">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+
+      <DockPanel Grid.Row="0" Margin="8,8,4,4">
+        <Button x:Name="ExplorerMenuButton" DockPanel.Dock="Right" Content="⋯" Click="ExplorerMenu_Click" Margin="0"
+                Padding="7,2" Style="{StaticResource ToolbarButton}" ToolTip="Секции и настройки Explorer"/>
         <TextBlock Text="EXPLORER" FontWeight="SemiBold" VerticalAlignment="Center"
                    Foreground="{DynamicResource FgBrush}"/>
       </DockPanel>
 
-      <!-- Сворачиваемая секция открытых редакторов. -->
-      <DockPanel DockPanel.Dock="Top" Margin="4,0,4,0">
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-          <Button Content="＋" Click="New_Click" Margin="0" Padding="6,1" Style="{StaticResource ToolbarButton}"
-                  ToolTip="Новый скрипт (Ctrl+N)"/>
-          <Button Content="📂" Click="Open_Click" Margin="0" Padding="6,1" Style="{StaticResource ToolbarButton}"
-                  ToolTip="Открыть файл .sql в новой вкладке (Ctrl+O)"/>
-        </StackPanel>
-        <Button x:Name="OpenEditorsToggle" Click="OpenEditorsToggle_Click" Margin="0" Padding="4,2"
-                HorizontalContentAlignment="Left" Style="{StaticResource ToolbarButton}"
-                ToolTip="Свернуть или развернуть">
-          <TextBlock x:Name="OpenEditorsTitle" FontWeight="SemiBold" Foreground="{DynamicResource FgMutedBrush}"/>
-        </Button>
+      <!-- Открытые редакторы. -->
+      <DockPanel x:Name="OpenEditorsSection" Grid.Row="1">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource SectionHeaderBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,1" Padding="4,1">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button Content="＋" Click="New_Click" Margin="0" Padding="6,1" Style="{StaticResource ToolbarButton}"
+                    ToolTip="Новый скрипт (Ctrl+N)"/>
+            <Button Content="📂" Click="Open_Click" Margin="0" Padding="6,1" Style="{StaticResource ToolbarButton}"
+                    ToolTip="Открыть файл .sql в новой вкладке (Ctrl+O)"/>
+          </StackPanel>
+          <Button Click="OpenEditorsToggle_Click" Margin="0" Padding="4,2" HorizontalAlignment="Left"
+                  HorizontalContentAlignment="Left" Style="{StaticResource ToolbarButton}"
+                  ToolTip="Свернуть или развернуть">
+            <TextBlock x:Name="OpenEditorsTitle" FontWeight="SemiBold" Foreground="{DynamicResource FgMutedBrush}"/>
+          </Button>
+        </DockPanel>
+        </Border>
+        <ScrollViewer x:Name="OpenEditorsList" MaxHeight="220" Margin="4,0,4,4"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="OpenList" Margin="0,2,0,2"/>
+        </ScrollViewer>
       </DockPanel>
-      <ScrollViewer x:Name="OpenEditorsList" DockPanel.Dock="Top" MaxHeight="220" Margin="4,0,4,4"
-                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="OpenList" Margin="0,2,0,2"/>
-      </ScrollViewer>
 
-      <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8,6,8,0">
-        <UniformGrid Columns="2">
-          <RadioButton x:Name="ConnectionsViewButton" Content="Подключения" GroupName="ExplorerView" IsChecked="True"
-                       Style="{StaticResource SectionButton}" Click="ExplorerView_Click"/>
-          <RadioButton x:Name="LibraryViewButton" Content="Библиотека" GroupName="ExplorerView"
-                       Style="{StaticResource SectionButton}" Click="ExplorerView_Click"/>
-        </UniformGrid>
-      </Border>
-
-      <Grid>
+      <!-- Подключения: дерево серверов и объектов. -->
+      <DockPanel x:Name="ConnectionsSection" Grid.Row="2">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource SectionHeaderBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,1" Padding="4,1">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <Button Content="＋" Click="NewConnection_Click" Margin="0" Padding="6,1" Style="{StaticResource ToolbarButton}"
+                      ToolTip="Новое подключение"/>
+              <Button Content="⟳" Click="RefreshConnections_Click" Margin="0" Padding="6,1" Style="{StaticResource ToolbarButton}"
+                      ToolTip="Обновить дерево объектов"/>
+              <Button Content="⊟" Click="CollapseConnections_Click" Margin="0" Padding="6,1" Style="{StaticResource ToolbarButton}"
+                      ToolTip="Свернуть все узлы"/>
+              <Button x:Name="ExplorerSettingsButton" Content="⚙" Click="ExplorerSettings_Click" Margin="0" Padding="6,1"
+                      Style="{StaticResource ToolbarButton}" ToolTip="Настройки отображения"/>
+            </StackPanel>
+            <Button Click="ConnectionsToggle_Click" Margin="0" Padding="4,2" HorizontalAlignment="Left"
+                    HorizontalContentAlignment="Left" Style="{StaticResource ToolbarButton}"
+                    ToolTip="Свернуть или развернуть">
+              <TextBlock x:Name="ConnectionsTitle" FontWeight="SemiBold" Foreground="{DynamicResource FgMutedBrush}"/>
+            </Button>
+          </DockPanel>
+        </Border>
         <queries:DbExplorerPanel x:Name="Explorer"/>
-        <queries:LibraryPanel x:Name="Library" Visibility="Collapsed"/>
-      </Grid>
-    </DockPanel>
+      </DockPanel>
+
+      <GridSplitter x:Name="ExplorerSplitter" Grid.Row="3" Height="5" HorizontalAlignment="Stretch"
+                    ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"
+                    Background="{DynamicResource BorderBrush}" DragCompleted="ExplorerSplitter_DragCompleted"/>
+
+      <!-- Библиотека скриптов и цепочек. -->
+      <DockPanel x:Name="LibrarySection" Grid.Row="4">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource SectionHeaderBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,1" Padding="4,1">
+          <DockPanel>
+            <Button x:Name="LibraryMenuButton" DockPanel.Dock="Right" Content="⋯" Click="LibraryMenu_Click" Margin="0"
+                    Padding="7,1" Style="{StaticResource ToolbarButton}" ToolTip="Новая цепочка, импорт, экспорт"/>
+            <Button Click="LibraryToggle_Click" Margin="0" Padding="4,2" HorizontalAlignment="Left"
+                    HorizontalContentAlignment="Left" Style="{StaticResource ToolbarButton}"
+                    ToolTip="Свернуть или развернуть">
+              <TextBlock x:Name="LibraryTitle" FontWeight="SemiBold" Foreground="{DynamicResource FgMutedBrush}"/>
+            </Button>
+          </DockPanel>
+        </Border>
+        <queries:LibraryPanel x:Name="Library"/>
+      </DockPanel>
+    </Grid>
 
     <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
                   ResizeDirection="Columns" Background="{DynamicResource BorderBrush}"/>
 
     <DockPanel Grid.Column="2">
-      <!-- Вкладки над редактором. -->
-      <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" MinHeight="32"
+      <!-- Строки над редактором: файл, затем подключение и запуск; ниже вкладки.
+           У вкладки цепочки в эти же строки ставятся её кнопки (ChainView.FileBar / RunBar). -->
+      <Border x:Name="ScriptHeader" DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" Padding="8,6"
               BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
-        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-          <StackPanel Orientation="Horizontal">
-            <StackPanel x:Name="TabStrip" Orientation="Horizontal"/>
-            <Button Content="＋" Click="New_Click" Margin="2,0" Padding="10,2" VerticalAlignment="Center"
-                    Style="{StaticResource ToolbarButton}" ToolTip="Новый скрипт (Ctrl+N)"/>
+        <Grid>
+          <StackPanel x:Name="ScriptFileBar" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Content="Сохранить" Click="Save_Click" ToolTip="Сохранить в библиотеку (Ctrl+S)"/>
+            <Button Content="Сохранить как…" Click="SaveAs_Click" Style="{StaticResource ToolbarButton}"
+                    ToolTip="Сохранить копией в библиотеку"/>
+            <Button x:Name="PropertiesButton" Content="Свойства…" Click="Properties_Click"
+                    Style="{StaticResource ToolbarButton}"/>
+            <Button Content="Новый скрипт" Click="New_Click" Style="{StaticResource ToolbarButton}"
+                    ToolTip="Новый скрипт в новой вкладке (Ctrl+N)"/>
           </StackPanel>
-        </ScrollViewer>
+          <ContentControl x:Name="ChainFileHost" Focusable="False" Visibility="Collapsed"/>
+        </Grid>
       </Border>
-
-      <!-- Подключение и запуск — свои у каждой вкладки. -->
+      <!-- Затем подключение и запуск — свои у каждой вкладки. -->
       <Border x:Name="ScriptToolbar" DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}"
               BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,6">
-        <DockPanel>
+        <Grid>
+        <ContentControl x:Name="ChainRunHost" Focusable="False" Visibility="Collapsed"/>
+        <DockPanel x:Name="ScriptRunBar">
           <Button DockPanel.Dock="Right" Content="Подключения…" Click="Connections_Click"
                   Style="{StaticResource ToolbarButton}" VerticalAlignment="Center"/>
           <WrapPanel>
@@ -101,26 +145,38 @@
                         LostKeyboardFocus="DatabaseBox_LostKeyboardFocus"
                         ToolTip="База для этой вкладки: подключение к кластеру без своей базы"/>
             </StackPanel>
-            <Border x:Name="GroupBadge" CornerRadius="3" Padding="8,3" Margin="8,0,0,0" VerticalAlignment="Center"
-                    Visibility="Collapsed" Background="{DynamicResource PanelAltBrush}"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-              <TextBlock x:Name="GroupText" FontWeight="SemiBold" Foreground="{DynamicResource FgBrush}"/>
-            </Border>
+            <!-- Только ошибка в шаблоне базы региона; база и группа текстом не выводятся. -->
             <TextBlock x:Name="TargetText" VerticalAlignment="Center" Margin="8,0,0,0" FontWeight="SemiBold"
-                       MaxWidth="320" TextTrimming="CharacterEllipsis"/>
-            <Button x:Name="RunButton" Content="▶ Выполнить (F5)" Click="Run_Click" Margin="16,0,0,0"
-                    ToolTip="Выделенное выполняется отдельно"/>
-            <Button x:Name="CancelButton" Content="■ Отмена" Click="Cancel_Click" IsEnabled="False"
-                    Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
+                       MaxWidth="320" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
+                       Foreground="{DynamicResource WarnBrush}"/>
+            <Grid Margin="16,0,0,0">
+              <Button x:Name="RunButton" Content="▶ Выполнить (F5)" Click="Run_Click"
+                      ToolTip="Выделенное выполняется отдельно"/>
+              <!-- Только пока идёт запрос: стоит на месте «Выполнить». -->
+              <Button x:Name="CancelButton" Content="■ Отмена" Click="Cancel_Click" Visibility="Collapsed"
+                      Style="{StaticResource StopButton}" ToolTip="Остановить запрос"/>
+            </Grid>
             <TextBlock Text="Лимит строк" VerticalAlignment="Center" Margin="16,0,6,0"
                        Foreground="{DynamicResource FgMutedBrush}"/>
             <TextBox x:Name="MaxRowsBox" Width="70" Text="10000" VerticalAlignment="Center"/>
           </WrapPanel>
         </DockPanel>
+        </Grid>
+      </Border>
+      <!-- Вкладки — в окне редактора, над ним. -->
+      <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" MinHeight="32"
+              BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+          <StackPanel Orientation="Horizontal">
+            <StackPanel x:Name="TabStrip" Orientation="Horizontal"/>
+            <Button Content="＋" Click="New_Click" Margin="2,0" Padding="10,2" VerticalAlignment="Center"
+                    Style="{StaticResource ToolbarButton}" ToolTip="Новый скрипт (Ctrl+N)"/>
+          </StackPanel>
+        </ScrollViewer>
       </Border>
 
       <Grid>
-        <queries:ChainView x:Name="Chain" Visibility="Collapsed"/>
+        <ContentControl x:Name="ChainHost" Visibility="Collapsed" Focusable="False"/>
         <Grid x:Name="ScriptArea">
           <Grid.RowDefinitions>
             <RowDefinition Height="*" MinHeight="120"/>
@@ -136,24 +192,6 @@
             </Grid.ColumnDefinitions>
 
             <DockPanel Grid.Column="0">
-              <Border x:Name="ScriptHeader" DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" Padding="8,6"
-                      BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
-                <DockPanel>
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="Сохранить" Click="Save_Click" ToolTip="Сохранить в библиотеку (Ctrl+S)"/>
-                    <Button Content="Сохранить как…" Click="SaveAs_Click" Style="{StaticResource ToolbarButton}"
-                            ToolTip="Сохранить копией в библиотеку"/>
-                    <Button x:Name="PropertiesButton" Content="Свойства…" Click="Properties_Click"
-                            Style="{StaticResource ToolbarButton}"/>
-                  </StackPanel>
-                  <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="TitleText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource FgBrush}"/>
-                    <TextBlock x:Name="DescriptionText" TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource FgMutedBrush}"/>
-                  </StackPanel>
-                </DockPanel>
-              </Border>
               <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBrush}" Padding="8,4">
                 <TextBlock x:Name="CheckText" TextWrapping="Wrap" MaxHeight="60"/>
               </Border>

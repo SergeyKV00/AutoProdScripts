@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using AutoProdScripts.Core.Execution;
@@ -90,7 +91,8 @@ public partial class ResultsPanel : UserControl
             CanUserDeleteRows = false,
             EnableColumnVirtualization = true,
             SelectionUnit = DataGridSelectionUnit.CellOrRowHeader,
-            ClipboardCopyMode = DataGridClipboardCopyMode.IncludeHeader
+            ClipboardCopyMode = DataGridClipboardCopyMode.ExcludeHeader,
+            Tag = set
         };
         // Через шаблон, иначе «_» в имени колонки съедается как горячая клавиша.
         var text = new FrameworkElementFactory(typeof(TextBlock));
@@ -108,8 +110,88 @@ public partial class ResultsPanel : UserControl
             });
         }
 
+        AddRowNumbers(grid, set);
+
+        // Своё копирование: у одной ячейки — только значение, без заголовка и переноса в конце.
+        grid.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy,
+            (_, e) =>
+            {
+                e.Handled = true;
+                CopyCells(grid, includeHeader: false);
+            },
+            (_, e) =>
+            {
+                e.CanExecute = grid.SelectedCells.Count > 0;
+                e.Handled = true;
+            }));
+
+        var copy = new MenuItem { Header = "Копировать", InputGestureText = "Ctrl+C" };
+        copy.Click += (_, _) => CopyCells(grid, includeHeader: false);
+        var copyWithHeader = new MenuItem { Header = "Копировать с заголовками" };
+        copyWithHeader.Click += (_, _) => CopyCells(grid, includeHeader: true);
+        var menu = new ContextMenu();
+        menu.Items.Add(copy);
+        menu.Items.Add(copyWithHeader);
+        menu.Opened += (_, _) => copy.IsEnabled = copyWithHeader.IsEnabled = grid.SelectedCells.Count > 0;
+        grid.ContextMenu = menu;
+
         grid.ItemsSource = set.Rows;
         return grid;
+    }
+
+    /// <summary>Номер строки в заголовке строки. Номер — позиция в наборе, поэтому при группировке он сквозной.</summary>
+    private static void AddRowNumbers(DataGrid grid, QueryResultSet set)
+    {
+        var index = RowIndex(set);
+        var digits = Math.Max(2, set.Rows.Count.ToString(CultureInfo.InvariantCulture).Length);
+
+        // Ширина по самому длинному номеру, иначе при прокрутке колонки «прыгают».
+        var style = new Style(typeof(DataGridRowHeader), Application.Current.TryFindResource(typeof(DataGridRowHeader)) as Style);
+        style.Setters.Add(new Setter(WidthProperty, 16.0 + digits * 7.5));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4, 0, 6, 0)));
+        style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Right));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("FgMutedBrush")));
+        grid.RowHeaderStyle = style;
+
+        grid.LoadingRow += (_, e) =>
+            e.Row.Header = index.TryGetValue(e.Row.Item, out var i) ? (i + 1).ToString(CultureInfo.CurrentCulture) : null;
+    }
+
+    // Строки — разные массивы, поэтому номер находим по самой ссылке на строку.
+    private static Dictionary<object, int> RowIndex(QueryResultSet set)
+    {
+        var index = new Dictionary<object, int>(set.Rows.Count, ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < set.Rows.Count; i++)
+            index.TryAdd(set.Rows[i], i);
+        return index;
+    }
+
+    /// <summary>Выделенные ячейки в буфер; без выделения — ничего.</summary>
+    private static bool CopyCells(DataGrid grid, bool includeHeader)
+    {
+        if (grid.Tag is not QueryResultSet set || grid.SelectedCells.Count == 0)
+            return true;
+
+        var index = RowIndex(set);
+        var cells = grid.SelectedCells
+            .Where(c => c.Item is not null && index.ContainsKey(c.Item) && c.Column is not null)
+            .Select(c => (Row: index[c.Item], Column: grid.Columns.IndexOf(c.Column)))
+            .Where(c => c.Column >= 0)
+            .ToList();
+        var order = grid.Columns.OrderBy(c => c.DisplayIndex).Select(c => grid.Columns.IndexOf(c)).ToList();
+        var text = ResultFormatter.ToClipboard(set, cells, includeHeader, order);
+        if (text.Length == 0)
+            return true;
+
+        try
+        {
+            Clipboard.SetText(text);
+            return true;
+        }
+        catch (ExternalException)
+        {
+            return false;
+        }
     }
 
     private (QueryResultSet Set, DataGrid Grid)? CurrentResult() =>
@@ -185,18 +267,12 @@ public partial class ResultsPanel : UserControl
         if (CurrentResult() is not { } current)
             return;
 
+        // Кнопка — весь набор (или выделенное) вместе с заголовками.
         var all = current.Grid.SelectedCells.Count <= 1;
         if (all)
             current.Grid.SelectAllCells();
-        try
-        {
-            ApplicationCommands.Copy.Execute(null, current.Grid);
-        }
-        catch (ExternalException)
-        {
+        if (!CopyCells(current.Grid, includeHeader: true))
             SummaryText.Text = "Буфер обмена занят другой программой, попробуйте ещё раз.";
-        }
-
         if (all)
             current.Grid.UnselectAllCells();
     }

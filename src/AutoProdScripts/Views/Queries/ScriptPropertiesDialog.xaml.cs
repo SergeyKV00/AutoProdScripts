@@ -4,13 +4,14 @@ using System.Windows.Controls;
 using AutoProdScripts.Core.Execution;
 using AutoProdScripts.Core.Library;
 using AutoProdScripts.Core.Regions;
+using AutoProdScripts.Core.Sql;
 
 namespace AutoProdScripts.Views.Queries;
 
 public partial class ScriptPropertiesDialog : Window
 {
     private readonly LibraryScript _script;
-    private readonly List<(ScriptParameter Source, TextBox Label, ComboBox Kind, TextBox Default)> _parameters = new();
+    private readonly List<(ScriptParameter Source, TextBox Label, ComboBox Kind, TextBox Default, CheckBox Off)> _parameters = new();
 
     public ScriptPropertiesDialog(LibraryScript script)
     {
@@ -79,15 +80,32 @@ public partial class ScriptPropertiesDialog : Window
         if (_script.Parameters.Count == 0)
             return;
 
-        ParametersHost.Children.Add(Row(Header("Имя"), Header("Подпись"), Header("Тип"), Header("По умолчанию")));
+        var layout = ConditionalFragments.Find(_script.Sql);
+        ParametersHost.Children.Add(Row(Header("Имя"), Header("Подпись"), Header("Тип"), Header("По умолчанию"), Header("Выкл.")));
         foreach (var parameter in _script.Parameters)
         {
             var label = new TextBox { Text = parameter.Label };
             var kind = ParameterKinds.Combo(parameter.Kind);
             var value = new TextBox { Text = parameter.DefaultValue ?? string.Empty };
             var name = new TextBlock { Text = parameter.Name, VerticalAlignment = VerticalAlignment.Center };
-            ParametersHost.Children.Add(Row(name, label, kind, value));
-            _parameters.Add((parameter, label, kind, value));
+            var optional = layout.IsOptional(parameter.Name);
+            if (ConditionalFragments.IsSwitch(parameter.Name))
+            {
+                kind.IsEnabled = value.IsEnabled = false;
+                kind.ToolTip = value.ToolTip = "Переключатель: значения нет, он только включает и выключает строки";
+            }
+
+            var off = new CheckBox
+            {
+                IsChecked = optional && parameter.OffByDefault,
+                IsEnabled = optional,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = optional
+                    ? "При открытии скрипта параметр выключен: его строки не попадают в запрос"
+                    : "Выключить можно только параметр из строк с пометкой «--?»"
+            };
+            ParametersHost.Children.Add(Row(name, label, kind, value, off));
+            _parameters.Add((parameter, label, kind, value, off));
         }
     }
 
@@ -101,10 +119,13 @@ public partial class ScriptPropertiesDialog : Window
     private static Grid Row(params FrameworkElement[] cells)
     {
         var grid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-        double[] widths = [0.9, 1.2, 1.8, 1];
+        double[] widths = [0.9, 1.2, 1.8, 1, 0];
         for (var i = 0; i < cells.Length; i++)
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(widths[i], GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = widths[i] > 0 ? new GridLength(widths[i], GridUnitType.Star) : new GridLength(48)
+            });
             cells[i].Margin = new Thickness(0, 0, 6, 0);
             Grid.SetColumn(cells[i], i);
             grid.Children.Add(cells[i]);
@@ -147,6 +168,7 @@ public partial class ScriptPropertiesDialog : Window
                 parameter.Label = row.Label.Text.Trim();
                 parameter.Kind = ParameterKinds.At(row.Kind.SelectedIndex);
                 parameter.DefaultValue = row.Default.Text.Length == 0 ? null : row.Default.Text;
+                parameter.OffByDefault = row.Off.IsChecked == true;
                 if (parameter.DefaultValue is not null)
                     new SqlParameterValue(parameter.Name, parameter.Kind, parameter.DefaultValue).ToSqlParameter();
                 return parameter;

@@ -10,14 +10,17 @@ namespace AutoProdScripts.Views.Queries;
 /// </summary>
 internal sealed class QueryDocument
 {
-    public QueryDocument(bool chain = false)
+    public QueryDocument(ChainView? chain = null)
     {
-        IsChain = chain;
+        Chain = chain;
         Results = new ResultsPanel();
     }
 
-    /// <summary>Вкладка цепочки: её содержимое живёт в общем редакторе цепочки.</summary>
-    public bool IsChain { get; }
+    /// <summary>Редактор цепочки этой вкладки: у каждой открытой цепочки свой.</summary>
+    public ChainView? Chain { get; }
+
+    /// <summary>Вкладка цепочки: шаги, параметры, результаты и запуск живут в её <see cref="Chain"/>.</summary>
+    public bool IsChain => Chain is not null;
 
     /// <summary>Скрипт библиотеки в том виде, в каком он сохранён. null — черновик.</summary>
     public LibraryScript? Saved { get; set; }

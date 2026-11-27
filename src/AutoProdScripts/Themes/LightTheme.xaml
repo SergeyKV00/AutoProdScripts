@@ -4,6 +4,8 @@
   <SolidColorBrush x:Key="BgBrush" Color="#FFFFFF"/>
   <SolidColorBrush x:Key="PanelBrush" Color="#F3F5F9"/>
   <SolidColorBrush x:Key="PanelAltBrush" Color="#E9EDF4"/>
+  <!-- Заголовки секций Explorer: чуть другой оттенок панели. -->
+  <SolidColorBrush x:Key="SectionHeaderBrush" Color="#E7ECF4"/>
   <SolidColorBrush x:Key="GroupRowBrush" Color="#CFE0FF"/>
   <SolidColorBrush x:Key="BorderBrush" Color="#CBD3E0"/>
   <SolidColorBrush x:Key="InputBrush" Color="#FFFFFF"/>
@@ -29,6 +31,9 @@
   <SolidColorBrush x:Key="StatusTextBrush" Color="#1B2433"/>
   <SolidColorBrush x:Key="SuccessBrush" Color="#1E9E63"/>
   <SolidColorBrush x:Key="DangerBrush" Color="#C0392B"/>
+  <!-- Кнопка «Отмена» на месте «Выполнить»: отличается от акцентной. -->
+  <SolidColorBrush x:Key="StopBrush" Color="#C0392B"/>
+  <SolidColorBrush x:Key="StopHoverBrush" Color="#D24A3B"/>
   <SolidColorBrush x:Key="AccentGlowBrush" Color="#D6E6FF"/>
   <SolidColorBrush x:Key="WarnBrush" Color="#B7791F"/>
   <SolidColorBrush x:Key="FolderIconBrush" Color="#B08900"/>

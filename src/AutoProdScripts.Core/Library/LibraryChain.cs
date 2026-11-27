@@ -29,6 +29,18 @@ public sealed class ChainStep
 
     public string ConnectionName { get; set; } = string.Empty;
 
+    private string _database = string.Empty;
+
+    /// <summary>
+    /// База шага на выбранном подключении; пусто — база самого подключения. Подставляется только
+    /// при запуске шага, подключение не меняет. Для шага «по региону» не используется.
+    /// </summary>
+    public string Database
+    {
+        get => _database;
+        set => _database = value?.Trim() ?? string.Empty;
+    }
+
     /// <summary>Шаг выполняется в базе выбранного при запуске региона.</summary>
     public string RegionDatabase { get; set; } = string.Empty;
 

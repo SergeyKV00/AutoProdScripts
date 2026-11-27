@@ -119,14 +119,14 @@ public partial class MainWindow : Window
     private void ShowSection(bool queries)
     {
         RepoArea.Visibility = queries ? Visibility.Collapsed : Visibility.Visible;
-        RepoToolbar.Visibility = RepoArea.Visibility;
+        RepoToolbarRow.Visibility = RepoArea.Visibility;
         Queries.Visibility = queries ? Visibility.Visible : Visibility.Collapsed;
         // Меню показывает только то, что относится к разделу.
         var repo = queries ? Visibility.Collapsed : Visibility.Visible;
         var query = queries ? Visibility.Visible : Visibility.Collapsed;
         foreach (var item in new[] { RepoSaveItem, RepoQuickAddItem, RepoMappingItem, GitMenu, PrMenu })
             item.Visibility = repo;
-        foreach (var item in new[] { QueriesNewItem, QueriesOpenItem, QueriesSaveItem, QueriesCloseItem, QueriesConnectionsItem })
+        foreach (var item in new[] { QueriesNewItem, QueriesOpenItem, QueriesSaveItem, QueriesCloseItem, QueriesConnectionsItem, QueriesExplorerItem })
             item.Visibility = query;
         if (queries)
             Queries.Activate();
@@ -141,6 +141,16 @@ public partial class MainWindow : Window
     private void QueriesClose_Click(object sender, RoutedEventArgs e) => Queries.CloseActiveTab();
 
     private void QueriesConnections_Click(object sender, RoutedEventArgs e) => Queries.ShowConnections();
+
+    private void QueriesExplorer_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        // Событие всплывает и от вложенных подменю («Показывать объекты») — их не пересобираем.
+        if (!ReferenceEquals(e.OriginalSource, QueriesExplorerItem))
+            return;
+        QueriesExplorerItem.Items.Clear();
+        foreach (var item in Queries.ExplorerMenuItems())
+            QueriesExplorerItem.Items.Add(item);
+    }
 
     private async void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {

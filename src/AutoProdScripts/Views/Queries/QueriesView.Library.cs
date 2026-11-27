@@ -12,7 +12,7 @@ public partial class QueriesView
 {
     private void ImportFile()
     {
-        if (_documents.Any(d => d.IsRunning) || Chain.IsBusy)
+        if (_documents.Any(IsBusy))
         {
             MessageBox.Show(Window.GetWindow(this), "Дождитесь окончания запросов.", "Импорт",
                 MessageBoxButton.OK, MessageBoxImage.Information);
@@ -40,11 +40,11 @@ public partial class QueriesView
             return;
         }
 
-        // Открытая цепочка может обновиться из файла: сначала решаем, что с её несохранёнными правками.
-        if (_chainDocument is not null && Chain.IsModified)
+        // Открытые цепочки могут обновиться из файла: сначала решаем, что с их несохранёнными правками.
+        foreach (var open in _documents.Where(d => d.Chain is { IsModified: true }).ToList())
         {
-            ActivateDocument(_chainDocument);
-            if (!AskSave(_chainDocument, "Импорт"))
+            ActivateDocument(open);
+            if (!AskSave(open, "Импорт"))
                 return;
         }
 
@@ -53,8 +53,11 @@ public partial class QueriesView
             return;
 
         // Иначе «Сохранить» в цепочке вернуло бы поверх импортированной старую открытую копию.
-        if (_chainDocument is not null && App.Library.FindChain(Chain.ChainId) is { } chain)
-            Chain.Open(chain);
+        foreach (var open in OpenChains)
+        {
+            if (App.Library.FindChain(open.ChainId) is { } chain)
+                open.Open(chain);
+        }
         RefreshChrome();
 
         var broken = App.Library.GetChains()
@@ -137,9 +140,9 @@ public partial class QueriesView
         }
 
         // Вкладка удалённой цепочки закрывается: несохранённой копии цепочки нет.
-        if (_chainDocument is { } open && Chain.ChainId == id && !Chain.IsBusy)
+        if (_documents.FirstOrDefault(d => d.Chain is { IsBusy: false } c && c.ChainId == id) is { } open)
         {
-            Chain.Open(new LibraryChain());
+            open.Chain!.Open(new LibraryChain());
             CloseDocument(open);
         }
     }
@@ -157,17 +160,7 @@ public partial class QueriesView
         if (_active is not { IsChain: false } doc)
             return;
 
-        var name = TitleOf(doc);
-        TitleText.Text = doc.IsModified ? name + " •" : name;
-        TitleText.ToolTip = doc.Saved is null ? "Скрипт ещё не сохранён в библиотеке" : doc.Saved.Group;
-
-        // Под названием: где хранится скрипт и его описание.
-        var place = doc.Saved is null
-            ? "Не сохранён в библиотеке — «Сохранить», чтобы добавить"
-            : "Библиотека" + (doc.Saved.Group.Length > 0 ? " / " + doc.Saved.Group : string.Empty);
-        var description = doc.Saved?.Description ?? string.Empty;
-        DescriptionText.Text = description.Length > 0 ? place + " · " + description.ReplaceLineEndings(" ") : place;
-        DescriptionText.ToolTip = description.Length > 0 ? description : null;
+        // Название и место скрипта видны во вкладке и в Explorer — здесь только кнопки.
         PropertiesButton.IsEnabled = doc.Saved is not null;
         RefreshChrome(doc);
     }
@@ -175,10 +168,16 @@ public partial class QueriesView
     private ParameterRow CreateRow(QueryDocument doc, string name)
     {
         var row = new ParameterRow(name, UpdateHeader, async () => await RunAsync());
+        row.IncludedChanged += () =>
+        {
+            if (_active == doc)
+                CheckParameters();
+        };
         if (doc.Saved?.Parameters.FirstOrDefault(p => SameName(p.Name, name)) is { } saved)
         {
             row.Describe(saved);
             row.SetValue(saved.DefaultValue ?? string.Empty);
+            row.IsIncluded = !saved.OffByDefault;
         }
 
         return row;
@@ -205,7 +204,7 @@ public partial class QueriesView
         if (analysis.Batches.Count == 0 && !string.IsNullOrWhiteSpace(text))
             return saved.Select(p => p.Clone()).ToList();
 
-        return analysis.Parameters.Select(name =>
+        return ConditionalFragments.WithSwitches(analysis.Parameters, ConditionalFragments.Find(text)).Select(name =>
         {
             var parameter = saved.FirstOrDefault(p => SameName(p.Name, name))?.Clone()
                             ?? new ScriptParameter { Name = name };
@@ -223,7 +222,7 @@ public partial class QueriesView
             return false;
         if (doc.IsChain)
         {
-            var saved = Chain.Save();
+            var saved = doc.Chain!.Save();
             RefreshChrome();
             SelectInLibrary();
             ScheduleSessionSave();
@@ -369,8 +368,8 @@ public partial class QueriesView
             return;
         }
 
-        if (_chainDocument is not null)
-            Chain.Reload();
+        foreach (var chain in OpenChains)
+            chain.Reload();
     }
 
     private void MarkRun(Guid id)

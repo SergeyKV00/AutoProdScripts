@@ -4,24 +4,49 @@
              xmlns:queries="clr-namespace:AutoProdScripts.Views.Queries"
              xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit">
   <DockPanel Background="{DynamicResource BgBrush}">
-    <Border x:Name="Header" DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" Padding="8,6"
-            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+    <!-- Кнопки цепочки показываются в общих строках раздела над вкладками (QueriesView):
+         при создании они вынимаются отсюда, см. FileBar и RunBar. -->
+    <StackPanel x:Name="Bars" DockPanel.Dock="Top" Visibility="Collapsed">
+      <StackPanel x:Name="FileBarPanel" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="SaveButton" Content="Сохранить" Click="Save_Click" ToolTip="Сохранить цепочку (Ctrl+S)"/>
+        <Grid>
+          <Button x:Name="PropertiesButton" Content="Свойства…" Style="{StaticResource ToolbarButton}"
+                  Click="Properties_Click" ToolTip="Название, группа, теги и описание цепочки"/>
+          <!-- Свойства цепочки: правки применяются сразу, как раньше на вкладке «Шаги и свойства». -->
+          <Popup x:Name="PropertiesPopup" PlacementTarget="{Binding ElementName=PropertiesButton}" Placement="Bottom"
+                 StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" Closed="PropertiesPopup_Closed">
+            <Border Width="420" Padding="12" Background="{DynamicResource MenuPopupBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3">
+              <StackPanel>
+                <Label Content="Название цепочки"/>
+                <TextBox x:Name="NameBox" TextChanged="Property_Changed"/>
+                <Label Content="Группа (вложенность через /)"/>
+                <ComboBox x:Name="GroupBox" IsEditable="True" LostFocus="Property_LostFocus"/>
+                <Label Content="Теги через запятую"/>
+                <TextBox x:Name="TagsBox" TextChanged="Property_Changed"/>
+                <Label Content="Описание"/>
+                <TextBox x:Name="DescriptionBox" AcceptsReturn="True" TextWrapping="Wrap" Height="60"
+                         VerticalScrollBarVisibility="Auto" TextChanged="Property_Changed"/>
+                <Button Content="Готово" HorizontalAlignment="Right" Margin="0,10,0,0" Click="PropertiesDone_Click"/>
+              </StackPanel>
+            </Border>
+          </Popup>
+        </Grid>
+        <Button x:Name="NewScriptButton" Content="Новый скрипт" Click="NewScript_Click"
+                Style="{StaticResource ToolbarButton}" ToolTip="Новый скрипт в новой вкладке (Ctrl+N)"/>
+      </StackPanel>
+      <StackPanel x:Name="RunBarPanel" Orientation="Horizontal" VerticalAlignment="Center">
+        <Grid>
           <Button x:Name="RunButton" Content="▶ Выполнить (F5)" Click="Run_Click"/>
-          <Button x:Name="CancelButton" Content="■ Отмена" Click="Cancel_Click" IsEnabled="False"
-                  Style="{StaticResource SecondaryButton}"/>
-          <TextBlock Text="Лимит строк" VerticalAlignment="Center" Margin="12,0,6,0"
-                     Foreground="{DynamicResource FgMutedBrush}"/>
-          <TextBox x:Name="MaxRowsBox" Width="70" Text="10000" VerticalAlignment="Center"/>
-          <Button x:Name="SaveButton" Content="Сохранить" Click="Save_Click" ToolTip="Ctrl+S" Margin="12,0,0,0"/>
-          <Button x:Name="NewScriptButton" Content="Новый скрипт" Click="NewScript_Click"
-                  Style="{StaticResource ToolbarButton}"/>
-        </StackPanel>
-        <TextBlock x:Name="TitleText" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                   Foreground="{DynamicResource FgBrush}"/>
-      </DockPanel>
-    </Border>
+          <!-- Только пока идёт цепочка: стоит на месте «Выполнить». -->
+          <Button x:Name="CancelButton" Content="■ Отмена" Click="Cancel_Click" Visibility="Collapsed"
+                  Style="{StaticResource StopButton}" ToolTip="Остановить цепочку"/>
+        </Grid>
+        <TextBlock Text="Лимит строк" VerticalAlignment="Center" Margin="16,0,6,0"
+                   Foreground="{DynamicResource FgMutedBrush}"/>
+        <TextBox x:Name="MaxRowsBox" Width="70" Text="10000" VerticalAlignment="Center"/>
+      </StackPanel>
+    </StackPanel>
 
     <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBrush}" Padding="8,4">
       <TextBlock x:Name="ProblemsText" TextWrapping="Wrap" MaxHeight="60"/>
@@ -67,7 +92,7 @@
         </Grid>
       </TabItem>
 
-      <TabItem x:Name="EditTab" Header="Шаги и свойства">
+      <TabItem x:Name="EditTab" Header="Шаги">
         <Grid x:Name="EditRoot">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="480" MinWidth="380"/>
@@ -76,26 +101,17 @@
           </Grid.ColumnDefinitions>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="12">
-            <Label Content="Название цепочки"/>
-            <TextBox x:Name="NameBox" TextChanged="Property_Changed"/>
-            <Label Content="Группа (вложенность через /)"/>
-            <ComboBox x:Name="GroupBox" IsEditable="True" LostFocus="Property_LostFocus"/>
-            <Label Content="Теги через запятую"/>
-            <TextBox x:Name="TagsBox" TextChanged="Property_Changed"/>
-            <Label Content="Описание"/>
-            <TextBox x:Name="DescriptionBox" AcceptsReturn="True" TextWrapping="Wrap" Height="60"
-                     VerticalScrollBarVisibility="Auto" TextChanged="Property_Changed"/>
+            <!-- Свойства цепочки — в верхней панели (кнопка «Свойства…»); здесь общие параметры, затем шаги. -->
+            <TextBlock Text="Общие параметры" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,4"
+                       Foreground="{DynamicResource FgBrush}"/>
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6" Foreground="{DynamicResource FgMutedBrush}"
+                       Text="Не храните в значениях по умолчанию личные данные."/>
+            <StackPanel x:Name="CommonHost"/>
 
             <TextBlock Text="Шаги" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,6"
                        Foreground="{DynamicResource FgBrush}"/>
             <StackPanel x:Name="StepsHost"/>
             <Button Content="＋ Добавить шаг" Click="AddStep_Click" HorizontalAlignment="Left" Margin="0"/>
-
-            <TextBlock Text="Общие параметры" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,4"
-                       Foreground="{DynamicResource FgBrush}"/>
-            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6" Foreground="{DynamicResource FgMutedBrush}"
-                       Text="Не храните в значениях по умолчанию личные данные."/>
-            <StackPanel x:Name="CommonHost"/>
           </StackPanel>
         </ScrollViewer>
           <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"

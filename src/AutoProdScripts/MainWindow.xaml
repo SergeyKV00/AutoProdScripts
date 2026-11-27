@@ -12,8 +12,15 @@
         Background="{DynamicResource BgBrush}"
         Foreground="{DynamicResource FgBrush}">
   <DockPanel>
-    <!-- Меню зависит от раздела: в «Запросах» нет git и PR. -->
-    <Menu DockPanel.Dock="Top">
+    <!-- Строка меню: слева меню (зависит от раздела: в «Запросах» нет git и PR), справа переключатель разделов. -->
+    <DockPanel DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}">
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,8,2">
+      <RadioButton Content="Репозиторий" IsChecked="True" GroupName="Section"
+                   Style="{StaticResource SectionButton}" Click="RepoSection_Click"/>
+      <RadioButton Content="Запросы" GroupName="Section"
+                   Style="{StaticResource SectionButton}" Click="QueriesSection_Click"/>
+    </StackPanel>
+    <Menu VerticalAlignment="Center">
       <MenuItem Header="Файл">
         <MenuItem x:Name="RepoSaveItem" Header="Сохранить" Click="Save_Click" InputGestureText="Ctrl+S"/>
         <MenuItem x:Name="RepoQuickAddItem" Header="Быстрое добавление…" Click="QuickAdd_Click"/>
@@ -49,18 +56,18 @@
           <MenuItem x:Name="ThemeLightItem" Header="Светлая" IsCheckable="True" Click="ThemeLight_Click"/>
           <MenuItem x:Name="ThemeGtaItem" Header="GTA VI · Vice City" IsCheckable="True" Click="ThemeGta_Click"/>
         </MenuItem>
+        <!-- Секции и настройки Explorer «Запросов»; пункты строятся при открытии. -->
+        <MenuItem x:Name="QueriesExplorerItem" Header="Explorer" Visibility="Collapsed"
+                  SubmenuOpened="QueriesExplorer_SubmenuOpened">
+          <MenuItem Header="…"/>
+        </MenuItem>
       </MenuItem>
     </Menu>
+    </DockPanel>
 
-    <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}"
-            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,6">
-      <DockPanel LastChildFill="True">
-      <StackPanel Orientation="Horizontal">
-        <RadioButton Content="Репозиторий" IsChecked="True" GroupName="Section"
-                     Style="{StaticResource SectionButton}" Click="RepoSection_Click"/>
-        <RadioButton Content="Запросы" GroupName="Section"
-                     Style="{StaticResource SectionButton}" Click="QueriesSection_Click"/>
-        <Border Width="1" Margin="12,2" Background="{DynamicResource BorderBrush}"/>
+    <!-- Панель инструментов раздела «Репозиторий»; у «Запросов» свои строки внутри раздела. -->
+    <Border x:Name="RepoToolbarRow" DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}"
+            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,1" Padding="8,6">
       <StackPanel x:Name="RepoToolbar" Orientation="Horizontal">
         <TextBlock Text="Файлы" VerticalAlignment="Center" Margin="4,0,6,0"
                    Foreground="{DynamicResource FgMutedBrush}"/>
@@ -75,8 +82,6 @@
                 ToolTip="git pull текущей ветки. Без push и без обновления остальных веток"/>
         <Button Content="⎇ Новая ветка" Click="NewBranch_Click" Style="{StaticResource ToolbarButton}"/>
       </StackPanel>
-      </StackPanel>
-      </DockPanel>
     </Border>
 
     <StatusBar DockPanel.Dock="Bottom" Height="32">

@@ -5,10 +5,12 @@ using AutoProdScripts.Core.Explorer;
 
 namespace AutoProdScripts.Core.Workspace;
 
-public enum ExplorerView
+/// <summary>Секции левой панели. Каждая сворачивается и скрывается сама по себе.</summary>
+public enum ExplorerSection
 {
-    Connections = 0,
-    Library = 1
+    OpenEditors = 0,
+    Connections = 1,
+    Library = 2
 }
 
 /// <summary>Состояние левой панели между запусками. Только этот ПК.</summary>
@@ -19,11 +21,24 @@ public sealed class ExplorerState
 
     public int Version { get; set; } = CurrentVersion;
 
-    /// <summary>По умолчанию — «Подключения».</summary>
-    public ExplorerView View { get; set; } = ExplorerView.Connections;
+    public const double DefaultLibraryShare = 0.5;
 
     public bool OpenEditorsCollapsed { get; set; }
+    public bool ConnectionsCollapsed { get; set; }
+    public bool LibraryCollapsed { get; set; }
+
+    /// <summary>Скрытые секции (Вид → Explorer). Все сразу скрыть нельзя.</summary>
+    public List<ExplorerSection> HiddenSections { get; set; } = new();
+
+    /// <summary>Доля высоты «Библиотеки», когда развёрнуты и она, и «Подключения».</summary>
+    public double LibraryShare { get; set; } = DefaultLibraryShare;
     public bool HideSystemObjects { get; set; } = true;
+
+    /// <summary>Не показывать базы, к которым у логина нет доступа (кроме базы самого подключения).</summary>
+    public bool HideUnavailableDatabases { get; set; } = true;
+
+    /// <summary>Показывать в дереве только подключения к кластерам (подключения к отдельной базе скрыты).</summary>
+    public bool HideDatabaseConnections { get; set; } = true;
 
     /// <summary>Скрытые папки объектов (фильтр по типу).</summary>
     public List<DbObjectKind> HiddenKinds { get; set; } = new();
@@ -78,13 +93,25 @@ public sealed class ExplorerStateStore
 
         return new ExplorerState
         {
-            View = Enum.IsDefined(state.View) ? state.View : ExplorerView.Connections,
             OpenEditorsCollapsed = state.OpenEditorsCollapsed,
+            ConnectionsCollapsed = state.ConnectionsCollapsed,
+            LibraryCollapsed = state.LibraryCollapsed,
+            HiddenSections = NormalizeHidden(state.HiddenSections),
+            LibraryShare = double.IsFinite(state.LibraryShare) ? Math.Clamp(state.LibraryShare, 0.1, 0.9) : ExplorerState.DefaultLibraryShare,
             HideSystemObjects = state.HideSystemObjects,
+            HideUnavailableDatabases = state.HideUnavailableDatabases,
+            HideDatabaseConnections = state.HideDatabaseConnections,
             HiddenKinds = (state.HiddenKinds ?? new()).Where(Enum.IsDefined).Distinct().ToList(),
             Expanded = (state.Expanded ?? new()).Where(k => !string.IsNullOrWhiteSpace(k))
                 .Distinct(StringComparer.Ordinal).Take(ExplorerState.MaxExpanded).ToList(),
             Connected = (state.Connected ?? new()).Where(id => id != Guid.Empty).Distinct().ToList()
         };
+    }
+
+    private static List<ExplorerSection> NormalizeHidden(List<ExplorerSection>? hidden)
+    {
+        var list = (hidden ?? new()).Where(Enum.IsDefined).Distinct().ToList();
+        // Пустая панель бесполезна: если скрыто всё, показываем всё.
+        return list.Count >= Enum.GetValues<ExplorerSection>().Length ? new() : list;
     }
 }

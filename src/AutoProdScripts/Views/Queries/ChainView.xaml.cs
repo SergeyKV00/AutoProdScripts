@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using AutoProdScripts.Core.Chains;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Execution;
+using AutoProdScripts.Core.Explorer;
 using AutoProdScripts.Core.Library;
 using AutoProdScripts.Core.Regions;
 using AutoProdScripts.Core.Sql;
@@ -25,8 +26,16 @@ public partial class ChainView : UserControl
     public ChainView()
     {
         InitializeComponent();
+        // Строки кнопок живут в общих строках раздела: здесь их только создаём.
+        Bars.Children.Clear();
         InitializeStepEditor();
     }
+
+    /// <summary>Сохранить и «Новый скрипт» — для строки файла над вкладками.</summary>
+    public FrameworkElement FileBar => FileBarPanel;
+
+    /// <summary>Запуск и лимит строк — для строки запуска над вкладками.</summary>
+    public FrameworkElement RunBar => RunBarPanel;
 
     /// <summary>Запрошен переход к редактору скриптов.</summary>
     public event Action? NewScriptRequested;
@@ -41,6 +50,9 @@ public partial class ChainView : UserControl
     public Guid ChainId => _chain.Id;
 
     public bool IsBusy => _running is not null;
+
+    /// <summary>Окно для диалогов: цепочка может выполняться и в неактивной вкладке, вне дерева окна.</summary>
+    private Window? OwnerWindow => Window.GetWindow(this) ?? Application.Current.MainWindow;
 
     private bool IsSaved => App.Library.FindChain(_chain.Id) is not null;
 
@@ -102,12 +114,16 @@ public partial class ChainView : UserControl
         return JsonSerializer.Serialize(chain);
     }
 
-    private ChainPlan Plan() => ChainPlan.Build(_chain, FindScript);
+    private ChainPlan Plan(IReadOnlySet<string>? disabled = null) => ChainPlan.Build(_chain, FindScript, disabled);
+
+    /// <summary>Выключенные при запуске условные общие параметры.</summary>
+    private HashSet<string> DisabledParameters() =>
+        _runRows.Values.Where(r => r.IsOptional && !r.IsIncluded).Select(r => r.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private void UpdateTitle()
     {
-        TitleText.Text = "🔗 " + DisplayName + (IsModified ? " •" : "");
-        TitleText.ToolTip = _chain.Description.Length > 0 ? _chain.Description : null;
+        // Название и признак изменений видны во вкладке и в «Открытых редакторах».
         TitleChanged?.Invoke();
     }
 
@@ -184,6 +200,13 @@ public partial class ChainView : UserControl
         var selected = step.Inline ?? FindScript(step.ScriptId);
         panel.Children.Add(Caption("Подключение"));
         panel.Children.Add(ConnectionChoice(step, selected, connections));
+        if (selected is not null && StepProfile(step, selected, connections) is { } stepProfile)
+        {
+            panel.Children.Add(Caption(stepProfile.IsClusterLevel
+                ? "База (на кластере нужна, если в скрипте нет USE)"
+                : $"База (пусто — {stepProfile.Database})"));
+            panel.Children.Add(DatabaseChoice(step, stepProfile));
+        }
         if (step.RegionDatabase.Length > 0)
         {
             panel.Children.Add(Caption("База (KMIS → KMIS_ast)"));
@@ -269,15 +292,76 @@ public partial class ChainView : UserControl
             if (tag is string name && name != "regions")
                 return;
             var profile = tag as DbConnectionProfile;
+            // База другого подключения здесь не подходит.
+            step.Database = string.Empty;
             step.ConnectionId = profile?.Id;
             step.ConnectionName = profile?.Name ?? string.Empty;
             var wasRegional = step.RegionDatabase.Length > 0;
             step.RegionDatabase = tag is "regions" ? "KMIS" : string.Empty;
-            // Поле шаблона появляется или исчезает вместе с выбором.
-            if (wasRegional != step.RegionDatabase.Length > 0)
-                Dispatcher.BeginInvoke(RebuildSteps);
-            else
-                RefreshParameters();
+            // Поля шаблона и базы появляются, исчезают и меняются вместе с выбором.
+            Dispatcher.BeginInvoke(RebuildSteps);
+        };
+        return box;
+    }
+
+    /// <summary>Базы подключений для выбора в шаге: загружаются при первом раскрытии списка.</summary>
+    private static readonly Dictionary<Guid, IReadOnlyList<string>> DatabaseLists = new();
+
+    private ComboBox DatabaseChoice(ChainStep step, DbConnectionProfile profile)
+    {
+        var box = new ComboBox
+        {
+            IsEditable = true,
+            Text = step.Database,
+            ToolTip = "База, в которой выполняется шаг. Пусто — база подключения."
+        };
+        if (DatabaseLists.TryGetValue(profile.Id, out var known))
+            box.ItemsSource = known;
+        box.Text = step.Database;
+
+        void Commit()
+        {
+            var value = (box.Text ?? string.Empty).Trim();
+            if (value == "Загрузка…" || value == step.Database)
+                return;
+            step.Database = value;
+            RefreshParameters();
+        }
+
+        box.DropDownOpened += async (_, _) =>
+        {
+            if (DatabaseLists.ContainsKey(profile.Id))
+                return;
+            var text = box.Text;
+            box.ItemsSource = new[] { "Загрузка…" };
+            try
+            {
+                var connectionString = DbExplorerPanel.ConnectionString(profile.Id, null);
+                var databases = await Task.Run(() => DbMetadata.For(profile.Provider).GetDatabasesAsync(connectionString, default));
+                DatabaseLists[profile.Id] = databases.Where(d => d.IsAvailable && !d.IsSystem).Select(d => d.Name).ToList();
+                box.ItemsSource = DatabaseLists[profile.Id];
+            }
+            catch (Exception ex)
+            {
+                box.ItemsSource = null;
+                box.ToolTip = "Не удалось получить список баз: " + ex.Message;
+            }
+
+            box.Text = text;
+        };
+        box.SelectionChanged += (_, e) =>
+        {
+            e.Handled = true;
+            if (box.SelectedItem is string name && name != "Загрузка…")
+            {
+                box.Text = name;
+                Commit();
+            }
+        };
+        box.LostKeyboardFocus += (_, _) =>
+        {
+            if (!box.IsKeyboardFocusWithin)
+                Commit();
         };
         return box;
     }
@@ -390,15 +474,18 @@ public partial class ChainView : UserControl
             if (!_described.TryGetValue(parameter.Name, out var described))
                 _described[parameter.Name] = described = parameter.Clone();
 
+            var optional = plan.OptionalParameters.Contains(parameter.Name);
             if (!_runRows.TryGetValue(parameter.Name, out var row))
             {
                 _runRows[parameter.Name] = row = new ParameterRow(parameter.Name, null, async () => await RunAsync());
                 row.SetValue(described.DefaultValue ?? string.Empty);
+                row.IsIncluded = !described.OffByDefault;
             }
 
             row.Describe(described);
+            row.IsOptional = optional;
             RunParameters.Children.Add(row.Element);
-            CommonHost.Children.Add(CommonEditor(described));
+            CommonHost.Children.Add(CommonEditor(described, optional));
         }
 
         if (plan.CommonParameters.Count == 0)
@@ -409,8 +496,9 @@ public partial class ChainView : UserControl
 
         var connections = App.Connections.GetAll();
         var noDatabase = plan.Steps
-            .Where(s => StepProfile(s.Step, s.Script, connections) is { IsClusterLevel: true }
-                        && DatabaseChoice.IsMissing(s.Script.Sql))
+            .Where(s => s.Step.Database.Length == 0
+                        && StepProfile(s.Step, s.Script, connections) is { IsClusterLevel: true }
+                        && AutoProdScripts.Core.Sql.DatabaseChoice.IsMissing(s.Script.Sql))
             .Select(s => _chain.Steps.FindIndex(x => x.Id == s.Step.Id) + 1)
             .ToList();
         ProblemsText.Text = !plan.IsValid
@@ -465,10 +553,10 @@ public partial class ChainView : UserControl
             _regionCode = (RegionBox.SelectedItem as ComboBoxItem)?.Tag as string;
     }
 
-    private FrameworkElement CommonEditor(ScriptParameter parameter)
+    private FrameworkElement CommonEditor(ScriptParameter parameter, bool optional)
     {
         var grid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-        double[] widths = [0.9, 1.2, 1.8, 1];
+        double[] widths = [0.9, 1.2, 1.8, 1, 0];
         var label = new TextBox { Text = parameter.Label, ToolTip = "Подпись" };
         var kind = ParameterKinds.Combo(parameter.Kind);
         var fallback = new TextBox { Text = parameter.DefaultValue ?? string.Empty, ToolTip = "Значение по умолчанию" };
@@ -491,12 +579,37 @@ public partial class ChainView : UserControl
             UpdateTitle();
         };
 
+        if (ConditionalFragments.IsSwitch(parameter.Name))
+        {
+            kind.IsEnabled = fallback.IsEnabled = false;
+            kind.ToolTip = fallback.ToolTip = "Переключатель: значения нет, он только включает и выключает строки";
+        }
+
+        var off = new CheckBox
+        {
+            Content = "Выкл.",
+            IsChecked = parameter.OffByDefault,
+            IsEnabled = optional,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = optional
+                ? "Условный параметр: при открытии цепочки он выключен, его строки не попадают в запрос"
+                : "Выключить можно только параметр, который во всех шагах стоит в строках с пометкой «--?»"
+        };
+        off.Click += (_, _) =>
+        {
+            parameter.OffByDefault = off.IsChecked == true;
+            UpdateTitle();
+        };
+
         var name = Text(parameter.Name, "FgBrush");
         name.VerticalAlignment = VerticalAlignment.Center;
-        FrameworkElement[] cells = [name, label, kind, fallback];
+        FrameworkElement[] cells = [name, label, kind, fallback, off];
         for (var i = 0; i < cells.Length; i++)
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(widths[i], GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = widths[i] > 0 ? new GridLength(widths[i], GridUnitType.Star) : GridLength.Auto
+            });
             cells[i].Margin = new Thickness(0, 0, 6, 0);
             Grid.SetColumn(cells[i], i);
             grid.Children.Add(cells[i]);
@@ -560,7 +673,7 @@ public partial class ChainView : UserControl
         catch (Exception ex) when (ex is FormatException or InvalidOperationException or IOException
                                        or UnauthorizedAccessException)
         {
-            MessageBox.Show(Window.GetWindow(this), ex.Message, "Цепочка не сохранена", MessageBoxButton.OK,
+            MessageBox.Show(OwnerWindow, ex.Message, "Цепочка не сохранена", MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             Tabs.SelectedItem = EditTab;
             return false;
@@ -578,6 +691,26 @@ public partial class ChainView : UserControl
 
     private void NewScript_Click(object sender, RoutedEventArgs e) => NewScriptRequested?.Invoke();
 
+    private DateTime _propertiesClosed;
+
+    private void Properties_Click(object sender, RoutedEventArgs e)
+    {
+        // Щелчок по кнопке при открытом попапе сначала закрывает его — повторно не открываем.
+        if (DateTime.UtcNow - _propertiesClosed < TimeSpan.FromMilliseconds(250))
+            return;
+        PropertiesPopup.IsOpen = true;
+        NameBox.Focus();
+    }
+
+    private void PropertiesPopup_Closed(object? sender, EventArgs e) => _propertiesClosed = DateTime.UtcNow;
+
+    private void PropertiesDone_Click(object sender, RoutedEventArgs e)
+    {
+        // Группа применяется при потере фокуса — закрытие попапа её не всегда вызывает.
+        Property_LostFocus(GroupBox, e);
+        PropertiesPopup.IsOpen = false;
+    }
+
     // ───── Запуск ─────
 
     private async void Run_Click(object sender, RoutedEventArgs e) => await RunAsync();
@@ -592,7 +725,8 @@ public partial class ChainView : UserControl
         Results.Clear();
         RefreshParameters();
 
-        var plan = Plan();
+        var disabled = DisabledParameters();
+        var plan = Plan(disabled);
         if (!plan.IsValid)
         {
             Results.ShowFailure(string.Join(Environment.NewLine, plan.Problems));
@@ -629,8 +763,11 @@ public partial class ChainView : UserControl
                     return new StepConnection($"{code}: {regional.Name}", target.ConnectionString, target.CommandTimeoutSeconds);
                 }
 
-                var profile = StepProfile(step, script, connections)
+                var profile = StepProfile(step, script, connections)?.Clone()
                               ?? throw new InvalidOperationException($"Шаг {number}: нет подключения. Выберите его в настройке шага.");
+                // База шага заменяет базу подключения только для этого шага.
+                if (step.Database.Length > 0)
+                    profile.Database = step.Database;
                 var password = profile.AuthMode == DbAuthMode.SqlLogin ? App.Connections.LoadPassword(profile.Id) : null;
                 if (profile.AuthMode == DbAuthMode.SqlLogin && password is null)
                     throw new InvalidOperationException($"Для подключения «{profile.Name}» не сохранён пароль.");
@@ -638,10 +775,11 @@ public partial class ChainView : UserControl
                 return new StepConnection(profile.Name, ConnectionStringFactory.Build(profile, password), profile.CommandTimeoutSeconds);
             },
             Values = plan.CommonParameters.ToDictionary(p => p.Name, p => _runRows[p.Name].Text, StringComparer.OrdinalIgnoreCase),
+            Disabled = disabled,
             MaxRows = maxRows,
             Choose = choice => Dispatcher.InvokeAsync(() =>
             {
-                var dialog = new ChoiceDialog(choice) { Owner = Window.GetWindow(this) };
+                var dialog = new ChoiceDialog(choice) { Owner = OwnerWindow };
                 return dialog.ShowDialog() == true ? dialog.Selected : null;
             }).Task
         };
@@ -733,10 +871,11 @@ public partial class ChainView : UserControl
 
     private void SetBusy(bool busy)
     {
-        RunButton.IsEnabled = !busy;
+        RunButton.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         SaveButton.IsEnabled = !busy;
         NewScriptButton.IsEnabled = !busy;
-        CancelButton.IsEnabled = busy;
+        PropertiesButton.IsEnabled = !busy;
         EditRoot.IsEnabled = !busy;
         RunParameters.IsEnabled = !busy;
         RegionPanel.IsEnabled = !busy;

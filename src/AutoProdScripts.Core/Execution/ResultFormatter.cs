@@ -34,6 +34,59 @@ public static class ResultFormatter
         return csv.ToString();
     }
 
+    /// <summary>
+    /// Текст для буфера обмена из выделенных ячеек. Одна ячейка — само значение, как есть: без заголовка,
+    /// кавычек и переноса в конце. Несколько — строки через перенос, колонки через табуляцию
+    /// (вставляется в Excel по ячейкам); значение с табуляцией, переносом или кавычкой берётся в кавычки.
+    /// </summary>
+    /// <param name="cells">Выделенные ячейки: индекс строки и колонки в наборе.</param>
+    /// <param name="columnOrder">Порядок колонок на экране (индексы набора); null — как в наборе.</param>
+    public static string ToClipboard(
+        QueryResultSet result,
+        IEnumerable<(int Row, int Column)> cells,
+        bool includeHeader,
+        IReadOnlyList<int>? columnOrder = null)
+    {
+        var selected = cells.Distinct().ToList();
+        if (selected.Count == 0)
+            return string.Empty;
+
+        var position = new Dictionary<int, int>();
+        var order = columnOrder ?? Enumerable.Range(0, result.Columns.Count).ToList();
+        for (var i = 0; i < order.Count; i++)
+            position.TryAdd(order[i], i);
+        int Position(int column) => position.TryGetValue(column, out var p) ? p : int.MaxValue;
+
+        if (selected.Count == 1 && !includeHeader)
+        {
+            var (row, column) = selected[0];
+            return Format(result.Rows[row][column]);
+        }
+
+        // Колонки — все, что выделены хотя бы в одной строке: таблица остаётся прямоугольной.
+        var columns = selected.Select(c => c.Column).Distinct().OrderBy(Position).ThenBy(c => c).ToList();
+        var byRow = selected.GroupBy(c => c.Row).OrderBy(g => g.Key)
+            .Select(g => (Row: g.Key, Columns: g.Select(c => c.Column).ToHashSet()))
+            .ToList();
+
+        var lines = new List<string>(byRow.Count + 1);
+        if (includeHeader)
+            lines.Add(string.Join(Tab, columns.Select(c => Quote(result.Columns[c]))));
+        foreach (var (row, used) in byRow)
+        {
+            lines.Add(string.Join(Tab, columns.Select(c =>
+                used.Contains(c) ? Quote(Format(result.Rows[row][c])) : string.Empty)));
+        }
+
+        return string.Join(LineBreak, lines);
+    }
+
+    private const string LineBreak = "\r\n";
+    private const char Tab = '\t';
+
+    private static string Quote(string text) =>
+        text.IndexOfAny([Tab, '\r', '\n', '"']) < 0 ? text : $"\"{text.Replace("\"", "\"\"")}\"";
+
     // Excel исполняет ячейки, начинающиеся с = + - @, как формулы.
     private static string Neutralize(string text)
     {

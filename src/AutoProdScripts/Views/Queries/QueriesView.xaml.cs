@@ -25,9 +25,6 @@ public partial class QueriesView : UserControl
         Library.NewChainRequested += NewChain;
         Library.ImportRequested += ImportFile;
         Library.BeforeExport = ConfirmSaveActive;
-        Chain.NewScriptRequested += () => NewScript();
-        Chain.BusyChanged += _ => RefreshChrome();
-        Chain.TitleChanged += RefreshChrome;
         _checkTimer.Tick += (_, _) => CheckScript();
         InitializeSession();
         Editor.TextChanged += (_, _) =>
@@ -53,8 +50,8 @@ public partial class QueriesView : UserControl
             App.Connections.Changed += ReloadConnections;
             App.Connections.Changed += () =>
             {
-                if (_chainDocument is not null)
-                    Chain.Reload();
+                foreach (var chain in OpenChains)
+                    chain.Reload();
                 RefreshChrome();
             };
             App.Library.Changed += SyncWithLibrary;
@@ -160,29 +157,18 @@ public partial class QueriesView : UserControl
             return;
         }
 
+        TargetText.Visibility = Visibility.Collapsed;
         if (SelectedConnection is not { } profile)
         {
-            GroupBadge.Visibility = Visibility.Collapsed;
             DatabaseControls.Visibility = Visibility.Collapsed;
-            TargetText.Text = string.Empty;
+            ConnectionBox.ToolTip = "Подключение этой вкладки. У других вкладок — свои.";
             return;
         }
 
-        ShowGroups([ConnectionUi.GroupOf(profile)]);
-        var database = _active is { IsChain: false } doc && doc.Database.Length > 0 ? doc.Database : null;
-        var cluster = profile.IsClusterLevel && database is null;
-        TargetText.Text = cluster ? $"КЛАСТЕР {profile.Server}" : $"БАЗА {database ?? profile.Database}";
-        TargetText.ToolTip = $"{ConnectionStringFactory.DataSource(profile)} · {ConnectionUi.Target(profile)}";
-        TargetText.SetResourceReference(TextBlock.ForegroundProperty, cluster ? "WarnBrush" : "FgInfoBrush");
-    }
-
-    /// <summary>Группа подключения рядом с ним — вместо прежней плашки среды.</summary>
-    private void ShowGroups(IEnumerable<string> groups)
-    {
-        var list = groups.Where(g => g.Length > 0).Distinct(StringComparer.CurrentCultureIgnoreCase).ToList();
-        GroupBadge.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        GroupText.Text = string.Join(", ", list);
-        GroupBadge.ToolTip = "Группа подключения";
+        // База и группа текстом не выводятся — только в подсказке подключения.
+        var group = ConnectionUi.GroupOf(profile);
+        ConnectionBox.ToolTip = $"{ConnectionStringFactory.DataSource(profile)} · {ConnectionUi.Target(profile)}"
+                                + (group.Length > 0 ? $"{Environment.NewLine}Группа: {group}" : string.Empty);
     }
 
     private void CheckScript()
@@ -204,23 +190,39 @@ public partial class QueriesView : UserControl
             return;
         }
 
-        var analysis = ReadOnlyValidator.Analyze(Editor.Text);
-        if (analysis.IsAllowed)
+        var text = Editor.Text;
+        var layout = ConditionalFragments.Find(text);
+        var analysis = ReadOnlyValidator.Analyze(text);
+        // Строки параметров — по полному тексту: выключенный параметр остаётся в списке, чтобы его можно было включить.
+        if (analysis.Batches.Count > 0)
+            ShowParameters(doc, ConditionalFragments.WithSwitches(analysis.Parameters, layout), layout);
+        if (!layout.IsValid)
         {
-            if (SelectedConnection is { IsClusterLevel: true } && doc.Database.Length == 0 && DatabaseChoice.IsMissing(Editor.Text))
+            SetCheck("✖ " + string.Join(Environment.NewLine, layout.Errors.Take(3)), "DangerBrush");
+            return;
+        }
+
+        // Проверяем то, что уйдёт на сервер: без частей выключенных параметров.
+        var off = Disabled(doc, layout);
+        var run = off.Count == 0 ? analysis : ReadOnlyValidator.Analyze(layout.Apply(text, off));
+        if (run.IsAllowed)
+        {
+            if (SelectedConnection is { IsClusterLevel: true } && doc.Database.Length == 0 && DatabaseChoice.IsMissing(text))
                 SetCheck("⚠ " + ConnectionUi.ClusterWarning, "WarnBrush");
             else
-                SetCheck("✔ Проверка «только чтение» пройдена.", "SuccessBrush");
-            ShowParameters(doc, analysis.Parameters);
+                SetCheck("✔ Проверка «только чтение» пройдена." + (off.Count > 0 ? $" Не учитываются: {string.Join(", ", off)}." : string.Empty),
+                    "SuccessBrush");
         }
         else
         {
-            SetCheck("✖ " + string.Join(Environment.NewLine, analysis.Violations.Take(3)), "DangerBrush");
-            // При ошибке разбора список параметров неизвестен — оставляем прежний.
-            if (analysis.Batches.Count > 0)
-                ShowParameters(doc, analysis.Parameters);
+            SetCheck("✖ " + (off.Count > 0 ? $"Без {string.Join(", ", off)}: " : string.Empty)
+                     + string.Join(Environment.NewLine, run.Violations.Take(3)), "DangerBrush");
         }
     }
+
+    /// <summary>Выключенные пользователем условные параметры вкладки.</summary>
+    private static List<string> Disabled(QueryDocument doc, ConditionalLayout layout) =>
+        doc.Rows.Values.Where(r => layout.IsOptional(r.Name) && !r.IsIncluded).Select(r => r.Name).ToList();
 
     private void SetCheck(string text, string brushKey)
     {
@@ -228,8 +230,14 @@ public partial class QueriesView : UserControl
         CheckText.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
     }
 
-    private void ShowParameters(QueryDocument doc, IReadOnlyList<string> names)
+    private void ShowParameters(QueryDocument doc, IReadOnlyList<string> names, ConditionalLayout? layout = null)
     {
+        foreach (var name in names)
+        {
+            if (doc.Rows.TryGetValue(name, out var existing))
+                existing.IsOptional = layout?.IsOptional(name) == true;
+        }
+
         var shown = ParametersHost.Children.OfType<FrameworkElement>().ToList();
         var same = shown.Count == names.Count
                    && shown.Zip(names).All(x => doc.Rows.TryGetValue(x.Second, out var row) && ReferenceEquals(row.Element, x.First));
@@ -239,7 +247,11 @@ public partial class QueriesView : UserControl
             foreach (var name in names)
             {
                 if (!doc.Rows.TryGetValue(name, out var row))
+                {
                     doc.Rows[name] = row = CreateRow(doc, name);
+                    row.IsOptional = layout?.IsOptional(name) == true;
+                }
+
                 ParametersHost.Children.Add(row.Element);
             }
         }
@@ -255,7 +267,7 @@ public partial class QueriesView : UserControl
             return;
         if (doc.IsChain)
         {
-            await Chain.RunAsync();
+            await doc.Chain!.RunAsync();
             return;
         }
 
@@ -279,6 +291,16 @@ public partial class QueriesView : UserControl
             return;
         }
 
+        // Условные части выключенных параметров вырезаем до проверки: проверяется ровно то, что уйдёт на сервер.
+        var layout = ConditionalFragments.Find(sql);
+        if (!layout.IsValid)
+        {
+            results.ShowFailure("Скрипт не выполнен: ошибка в пометках условных параметров."
+                                + Environment.NewLine + string.Join(Environment.NewLine, layout.Errors));
+            return;
+        }
+
+        sql = layout.Apply(sql, Disabled(doc, layout));
         var analysis = ReadOnlyValidator.Analyze(sql);
         if (!analysis.IsAllowed)
         {
@@ -364,8 +386,9 @@ public partial class QueriesView : UserControl
 
     private void ShowBusy(bool busy)
     {
-        RunButton.IsEnabled = !busy;
-        CancelButton.IsEnabled = busy;
+        // «Отмена» стоит на месте «Выполнить» только на время запроса.
+        RunButton.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         // Пока идёт запрос, подключение вкладки не меняем: иначе непонятно, откуда результаты.
         ConnectionBox.IsEnabled = !busy;
         RegionControls.IsEnabled = !busy;

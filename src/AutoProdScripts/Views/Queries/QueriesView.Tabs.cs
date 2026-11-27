@@ -20,8 +20,8 @@ public partial class QueriesView
     private readonly DispatcherTimer _sessionTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private QueryDocument? _active;
 
-    /// <summary>Вкладка цепочки — не больше одной: редактор цепочки в разделе один.</summary>
-    private QueryDocument? _chainDocument;
+    /// <summary>Редакторы открытых цепочек — по одному на вкладку.</summary>
+    private IEnumerable<ChainView> OpenChains => _documents.Select(d => d.Chain).OfType<ChainView>();
 
     /// <summary>Идёт переключение вкладки: изменения элементов не относятся к пользователю.</summary>
     private bool _switching;
@@ -34,21 +34,30 @@ public partial class QueriesView
 
     private bool InChain => _active?.IsChain == true;
 
-    private void ShowArea(bool chain)
+    private void ShowArea(QueryDocument doc)
     {
-        Chain.Visibility = chain ? Visibility.Visible : Visibility.Collapsed;
+        var chain = doc.IsChain;
+        ChainHost.Content = doc.Chain;
+        ChainHost.Visibility = chain ? Visibility.Visible : Visibility.Collapsed;
         ScriptArea.Visibility = chain ? Visibility.Collapsed : Visibility.Visible;
-        ScriptToolbar.Visibility = ScriptArea.Visibility;
+        // Строки файла и запуска общие: у цепочки в них её кнопки, у скрипта — свои.
+        ChainFileHost.Content = doc.Chain?.FileBar;
+        ChainRunHost.Content = doc.Chain?.RunBar;
+        ChainFileHost.Visibility = ChainRunHost.Visibility = chain ? Visibility.Visible : Visibility.Collapsed;
+        ScriptFileBar.Visibility = ScriptRunBar.Visibility = chain ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private string TitleOf(QueryDocument doc)
     {
-        if (doc.IsChain)
-            return Chain.DisplayName;
+        if (doc.Chain is { } chain)
+            return chain.DisplayName;
         return doc.Saved?.Name ?? (doc.DraftName.Length > 0 ? doc.DraftName : NewScriptName);
     }
 
-    private bool IsModified(QueryDocument doc) => doc.IsChain ? Chain.IsModified : doc.IsModified;
+    private static bool IsModified(QueryDocument doc) => doc.Chain?.IsModified ?? doc.IsModified;
+
+    /// <summary>Выполняется запрос вкладки или её цепочка.</summary>
+    private static bool IsBusy(QueryDocument doc) => doc.IsRunning || doc.Chain?.IsBusy == true;
 
     /// <summary>Подпись под названием в «Открытых»: куда смотрит вкладка.</summary>
     private static string HintOf(QueryDocument doc)
@@ -169,44 +178,31 @@ public partial class QueriesView
             doc.Results.Summary = $"Подключения «{script.ConnectionName}» на этом ПК нет. Выберите другое.";
     }
 
+    /// <summary>Уже открытая цепочка не открывается второй раз — активируется её вкладка.</summary>
     private void OpenChain(LibraryChain chain)
     {
-        if (_chainDocument is { } open && (Chain.ChainId == chain.Id || Chain.IsBusy))
+        if (_documents.FirstOrDefault(d => d.Chain?.ChainId == chain.Id) is { } open)
         {
-            // Выполняющуюся цепочку не подменяем.
             ActivateDocument(open);
             return;
         }
 
-        if (!ReplaceChain())
-            return;
-        Chain.Open(chain);
-        ActivateDocument(_chainDocument ??= AddDocument(new QueryDocument(chain: true)));
-        RefreshChrome();
+        ActivateDocument(CreateChainDocument(chain, NextIndex()));
     }
 
-    private void NewChain()
-    {
-        if (_chainDocument is not null && Chain.IsBusy)
-        {
-            ActivateDocument(_chainDocument);
-            return;
-        }
+    private void NewChain() => ActivateDocument(CreateChainDocument(new LibraryChain(), NextIndex()));
 
-        if (!ReplaceChain())
-            return;
-        Chain.Open(new LibraryChain());
-        ActivateDocument(_chainDocument ??= AddDocument(new QueryDocument(chain: true)));
-        RefreshChrome();
-    }
+    private int? NextIndex() => _active is null ? null : _documents.IndexOf(_active) + 1;
 
-    /// <returns>false — пользователь решил остаться в открытой цепочке.</returns>
-    private bool ReplaceChain()
+    /// <summary>Вкладка цепочки со своим редактором: у каждой свои шаги, параметры, результаты и запуск.</summary>
+    private QueryDocument CreateChainDocument(LibraryChain chain, int? index = null)
     {
-        if (_chainDocument is null || !Chain.IsModified)
-            return true;
-        ActivateDocument(_chainDocument);
-        return AskSave(_chainDocument, "Открыть другую цепочку");
+        var view = new ChainView();
+        view.Open(chain);
+        view.NewScriptRequested += () => NewScript();
+        view.BusyChanged += _ => RefreshChrome();
+        view.TitleChanged += RefreshChrome;
+        return AddDocument(new QueryDocument(view), index);
     }
 
     // ---------- переключение ----------
@@ -216,7 +212,7 @@ public partial class QueriesView
         if (_active is { IsChain: false } previous && previous != doc)
             previous.CaretOffset = Editor.CaretOffset;
         _active = doc;
-        ShowArea(doc.IsChain);
+        ShowArea(doc);
 
         if (!doc.IsChain)
         {
@@ -248,7 +244,7 @@ public partial class QueriesView
 
     /// <summary>Выделение в библиотеке показывает то, что открыто в активной вкладке.</summary>
     private void SelectInLibrary() =>
-        Library.Select(_active is null ? null : _active.IsChain ? Chain.ChainId : _active.ScriptId);
+        Library.Select(_active is null ? null : _active.Chain is { } chain ? chain.ChainId : _active.ScriptId);
 
     /// <summary>Следующая/предыдущая вкладка (Ctrl+Tab / Ctrl+Shift+Tab).</summary>
     public void CycleTab(bool back)
@@ -271,7 +267,7 @@ public partial class QueriesView
     /// <returns>false — вкладка осталась открытой.</returns>
     private bool CloseDocument(QueryDocument doc)
     {
-        if (doc.IsChain && Chain.IsBusy)
+        if (doc.Chain is { IsBusy: true })
         {
             ActivateDocument(doc);
             MessageBox.Show(Window.GetWindow(this), "Цепочка выполняется. Сначала остановите её.", "Запросы",
@@ -303,8 +299,6 @@ public partial class QueriesView
         UpdateOpenEditorsTitle();
         foreach (var row in doc.Rows.Values)
             ParametersHost.Children.Remove(row.Element);
-        if (doc == _chainDocument)
-            _chainDocument = null;
 
         if (_active == doc)
         {
@@ -464,7 +458,7 @@ public partial class QueriesView
         var showInLibrary = new MenuItem { Header = "Показать в библиотеке" };
         close.Click += (_, _) => CloseDocument(doc);
         closeOthers.Click += (_, _) => CloseDocuments(_documents.Where(d => d != doc));
-        closeSaved.Click += (_, _) => CloseDocuments(_documents.Where(d => !IsModified(d) && !d.IsRunning && !(d.IsChain && Chain.IsBusy)));
+        closeSaved.Click += (_, _) => CloseDocuments(_documents.Where(d => !IsModified(d) && !IsBusy(d)));
         closeAll.Click += (_, _) => CloseDocuments(_documents);
         showInLibrary.Click += (_, _) => ActivateDocument(doc);
 
@@ -478,7 +472,7 @@ public partial class QueriesView
         menu.Opened += (_, _) =>
         {
             closeOthers.IsEnabled = _documents.Count > 1;
-            showInLibrary.IsEnabled = doc.IsChain ? App.Library.FindChain(Chain.ChainId) is not null : doc.Saved is not null;
+            showInLibrary.IsEnabled = doc.Chain is { } chain ? App.Library.FindChain(chain.ChainId) is not null : doc.Saved is not null;
         };
         return menu;
     }
@@ -496,7 +490,7 @@ public partial class QueriesView
 
         var title = TitleOf(doc);
         var modified = IsModified(doc);
-        var running = doc.IsRunning || doc.IsChain && Chain.IsBusy;
+        var running = IsBusy(doc);
         var active = doc == _active;
         var label = (running ? "⏳ " : string.Empty) + (doc.IsChain ? "🔗 " : string.Empty) + title;
         var tip = (doc.IsChain ? "Цепочка" : doc.Saved is null ? "Не сохранён в библиотеке" : "Библиотека"
@@ -564,10 +558,9 @@ public partial class QueriesView
     {
         if (tab.ChainId is { } chainId)
         {
-            if (_chainDocument is not null || App.Library.FindChain(chainId) is not { } chain)
+            if (_documents.Any(d => d.Chain?.ChainId == chainId) || App.Library.FindChain(chainId) is not { } chain)
                 return null;
-            Chain.Open(chain);
-            return _chainDocument = AddDocument(new QueryDocument(chain: true));
+            return CreateChainDocument(chain);
         }
 
         var doc = new QueryDocument();
@@ -605,11 +598,11 @@ public partial class QueriesView
         {
             if (doc == _active)
                 active = tabs.Count;
-            if (doc.IsChain)
+            if (doc.Chain is { } chain)
             {
                 // Несохранённую цепочку восстановить нечем: её правки живут только в редакторе.
-                if (App.Library.FindChain(Chain.ChainId) is not null)
-                    tabs.Add(new OpenTabState { ChainId = Chain.ChainId });
+                if (App.Library.FindChain(chain.ChainId) is not null)
+                    tabs.Add(new OpenTabState { ChainId = chain.ChainId });
                 continue;
             }
 
@@ -662,7 +655,7 @@ public partial class QueriesView
 
     /// <summary>
     /// Перед закрытием окна. Тексты вкладок восстановятся при следующем запуске, поэтому спрашиваем
-    /// только про цепочку и выполняющиеся запросы.
+    /// только про цепочки и выполняющиеся запросы.
     /// </summary>
     /// <returns>false — окно не закрываем.</returns>
     public bool ConfirmClose()
@@ -670,14 +663,14 @@ public partial class QueriesView
         if (!_initialized)
             return true;
 
-        if (_chainDocument is not null && Chain.IsModified)
+        foreach (var open in _documents.Where(d => d.Chain is { IsModified: true }).ToList())
         {
-            ActivateDocument(_chainDocument);
-            if (!AskSave(_chainDocument, "Выход"))
+            ActivateDocument(open);
+            if (!AskSave(open, "Выход"))
                 return false;
         }
 
-        var running = _documents.Count(d => d.IsRunning) + (Chain.IsBusy ? 1 : 0);
+        var running = _documents.Count(IsBusy);
         if (running > 0)
         {
             var answer = MessageBox.Show(Window.GetWindow(this),

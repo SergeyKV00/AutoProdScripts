@@ -18,19 +18,34 @@ public sealed record PlannedStep(
 /// <summary>
 /// Разбор цепочки до обращения к серверам: всё, что можно проверить заранее, проверяется здесь.
 /// </summary>
+/// <param name="OptionalParameters">
+/// Общие параметры, которые можно выключить: во всех шагах они стоят только в условных частях («--?»).
+/// </param>
 public sealed record ChainPlan(
     IReadOnlyList<PlannedStep> Steps,
     IReadOnlyList<ScriptParameter> CommonParameters,
-    IReadOnlyList<string> Problems)
+    IReadOnlyList<string> Problems,
+    IReadOnlySet<string> OptionalParameters)
 {
+    /// <summary>Сочетаний выключенных параметров шага, проверяемых полностью; при большем числе — по одному и все сразу.</summary>
+    private const int MaxCheckedOptional = 6;
+
     public bool IsValid => Problems.Count == 0;
 
-    public static ChainPlan Build(LibraryChain chain, Func<Guid, LibraryScript?> findScript)
+    /// <param name="disabled">
+    /// Выключенные общие параметры. У шагов из скриптов убираются их условные части — <see cref="PlannedStep.Script"/>
+    /// содержит уже тот текст, который будет выполнен.
+    /// </param>
+    public static ChainPlan Build(LibraryChain chain, Func<Guid, LibraryScript?> findScript, IReadOnlySet<string>? disabled = null)
     {
         var steps = new List<PlannedStep>();
         var common = new List<ScriptParameter>();
         var problems = new List<string>();
         var outputs = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // Общий параметр можно выключить, только если он условный во всех шагах, где берётся.
+        var optional = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        // Имена параметров в SQL Server не зависят от регистра — и набор выключенных тоже.
+        var disabledNames = (disabled ?? new HashSet<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (chain.Steps.Count == 0)
             problems.Add("В цепочке нет шагов.");
@@ -39,12 +54,19 @@ public sealed record ChainPlan(
         {
             var step = chain.Steps[index];
             var title = $"Шаг {index + 1}";
-            var script = step.Inline?.Clone() ?? findScript(step.ScriptId);
+            var script = step.Inline?.Clone() ?? findScript(step.ScriptId)?.Clone();
             if (step.Inline is not null && string.IsNullOrWhiteSpace(script!.Name))
                 script.Name = $"Скрипт шага {index + 1}";
             if (script is null)
             {
                 problems.Add($"{title}: не выбран скрипт или он удалён из библиотеки.");
+                continue;
+            }
+
+            var layout = ConditionalFragments.Find(script.Sql);
+            if (!layout.IsValid)
+            {
+                problems.Add($"{title} «{script.Name}»: {layout.Errors[0]}");
                 continue;
             }
 
@@ -55,10 +77,50 @@ public sealed record ChainPlan(
                 continue;
             }
 
-            var inputs = new List<StepInput>();
-            foreach (var name in analysis.Parameters)
+            // Параметры шага и его переключатели («#Имя#»): переключатель — всегда общий, под своим именем.
+            var names = ConditionalFragments.WithSwitches(analysis.Parameters, layout);
+
+            // Имя общего параметра для каждого параметра шага (кроме взятых из других шагов).
+            var commonNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in names)
             {
+                if (ConditionalFragments.IsSwitch(name))
+                {
+                    commonNames[name] = name;
+                    continue;
+                }
+
                 var binding = step.Bindings.FirstOrDefault(b => Same(b.Parameter, name));
+                if (binding?.FromStep is null)
+                    commonNames[name] = string.IsNullOrWhiteSpace(binding?.Source) ? name : binding.Source.Trim();
+            }
+
+            var stepOptional = names.Where(n => commonNames.ContainsKey(n) && layout.IsOptional(n)).ToList();
+            if (CheckCombinations(script.Sql, layout, stepOptional) is { } broken)
+            {
+                problems.Add($"{title} «{script.Name}»: {broken}");
+                continue;
+            }
+
+            var off = stepOptional.Where(n => disabledNames.Contains(commonNames[n])).ToList();
+            var run = analysis;
+            if (off.Count > 0)
+            {
+                script.Sql = layout.Apply(script.Sql, off);
+                run = ReadOnlyValidator.Analyze(script.Sql);
+            }
+
+            var inputs = new List<StepInput>();
+            foreach (var name in names)
+            {
+                if (commonNames.TryGetValue(name, out var shared))
+                    optional[shared] = optional.GetValueOrDefault(shared, true) && layout.IsOptional(name);
+
+                // Выключенный параметр в запрос не идёт, но в списке общих остаётся — его можно включить.
+                // Переключатель в запрос не идёт никогда.
+                var used = run.Parameters.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+                var binding = ConditionalFragments.IsSwitch(name) ? null : step.Bindings.FirstOrDefault(b => Same(b.Parameter, name));
                 if (binding?.FromStep is { } sourceId)
                 {
                     var source = chain.Steps.FindIndex(s => s.Id == sourceId);
@@ -66,13 +128,14 @@ public sealed record ChainPlan(
                         problems.Add($"{title}: параметр {name} берётся из шага, который не выполняется раньше.");
                     else if (binding.Source.Trim().Length == 0)
                         problems.Add($"{title}: для параметра {name} не указана колонка шага {source + 1}.");
-                    else
+                    else if (used)
                         inputs.Add(new StepInput(name, source, binding.Source.Trim()));
                     continue;
                 }
 
-                var commonName = string.IsNullOrWhiteSpace(binding?.Source) ? name : binding.Source.Trim();
-                inputs.Add(new StepInput(name, null, commonName));
+                var commonName = commonNames[name];
+                if (used)
+                    inputs.Add(new StepInput(name, null, commonName));
                 if (common.Any(p => Same(p.Name, commonName)))
                     continue;
 
@@ -102,7 +165,37 @@ public sealed record ChainPlan(
             steps.Add(new PlannedStep(step, script, inputs, tables));
         }
 
-        return new ChainPlan(steps, common, problems);
+        var optionalNames = common.Where(p => optional.GetValueOrDefault(p.Name)).Select(p => p.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new ChainPlan(steps, common, problems, optionalNames);
+    }
+
+    /// <summary>
+    /// Шаг должен проходить проверку при любом наборе выключенных условных параметров: иначе цепочка
+    /// упала бы посередине, уже выполнив предыдущие шаги.
+    /// </summary>
+    /// <returns>Описание проблемы или null.</returns>
+    private static string? CheckCombinations(string sql, ConditionalLayout layout, IReadOnlyList<string> names)
+    {
+        IEnumerable<IReadOnlyList<string>> sets;
+        if (names.Count <= MaxCheckedOptional)
+        {
+            sets = Enumerable.Range(1, (1 << names.Count) - 1)
+                .Select(mask => (IReadOnlyList<string>)names.Where((_, i) => (mask & (1 << i)) != 0).ToList());
+        }
+        else
+        {
+            sets = names.Select(n => (IReadOnlyList<string>)[n]).Append(names);
+        }
+
+        foreach (var set in sets)
+        {
+            var analysis = ReadOnlyValidator.Analyze(layout.Apply(sql, set));
+            if (!analysis.IsAllowed)
+                return $"если выключить {string.Join(", ", set)}, скрипт не проходит проверку: {analysis.Violations[0]}";
+        }
+
+        return null;
     }
 
     private static bool Same(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);

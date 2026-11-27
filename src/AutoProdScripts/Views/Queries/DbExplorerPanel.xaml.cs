@@ -70,6 +70,8 @@ public partial class DbExplorerPanel : UserControl
     private readonly Dictionary<Guid, (ConnectionState State, string? Message)> _states = new();
     private readonly HashSet<DbObjectKind> _hiddenKinds = new();
     private bool _hideSystem = true;
+    private bool _hideUnavailable = true;
+    private bool _hideDatabaseConnections = true;
     private bool _restoringExpansion;
     private Guid? _activeConnection;
     private string? _activeDatabase;
@@ -100,6 +102,33 @@ public partial class DbExplorerPanel : UserControl
         }
     }
 
+    /// <summary>Показывать в дереве только подключения к кластеру (без своей базы).</summary>
+    public bool HideDatabaseConnections
+    {
+        get => _hideDatabaseConnections;
+        set
+        {
+            if (_hideDatabaseConnections == value)
+                return;
+            _hideDatabaseConnections = value;
+            Rebuild();
+            StateChanged?.Invoke();
+        }
+    }
+
+    public bool HideUnavailableDatabases
+    {
+        get => _hideUnavailable;
+        set
+        {
+            if (_hideUnavailable == value)
+                return;
+            _hideUnavailable = value;
+            Rebuild();
+            StateChanged?.Invoke();
+        }
+    }
+
     public bool IsKindHidden(DbObjectKind kind) => _hiddenKinds.Contains(kind);
 
     public void SetKindHidden(DbObjectKind kind, bool hidden)
@@ -113,6 +142,8 @@ public partial class DbExplorerPanel : UserControl
     public void Initialize(ExplorerState state)
     {
         _hideSystem = state.HideSystemObjects;
+        _hideUnavailable = state.HideUnavailableDatabases;
+        _hideDatabaseConnections = state.HideDatabaseConnections;
         _hiddenKinds.UnionWith(state.HiddenKinds);
         _expanded.UnionWith(state.Expanded);
         App.Connections.Changed += Rebuild;
@@ -127,6 +158,8 @@ public partial class DbExplorerPanel : UserControl
     public void ExportState(ExplorerState state)
     {
         state.HideSystemObjects = _hideSystem;
+        state.HideUnavailableDatabases = _hideUnavailable;
+        state.HideDatabaseConnections = _hideDatabaseConnections;
         state.HiddenKinds = _hiddenKinds.ToList();
         state.Expanded = _expanded.ToList();
         state.Connected = _states.Where(s => s.Value.State == ConnectionState.Connected).Select(s => s.Key).ToList();
@@ -153,7 +186,8 @@ public partial class DbExplorerPanel : UserControl
             _states.Remove(id);
 
         var groups = new Dictionary<string, TreeViewItem>(StringComparer.CurrentCultureIgnoreCase);
-        foreach (var profile in profiles
+        var shown = profiles.Where(p => !_hideDatabaseConnections || p.IsClusterLevel).ToList();
+        foreach (var profile in shown
                      .OrderBy(p => ConnectionStore.NormalizeGroup(p.Group).Length == 0 ? 1 : 0)
                      .ThenBy(p => ConnectionStore.NormalizeGroup(p.Group), StringComparer.CurrentCultureIgnoreCase)
                      .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -163,7 +197,9 @@ public partial class DbExplorerPanel : UserControl
             target.Add(ConnectionNode(profile).View);
         }
 
-        EmptyText.Text = profiles.Count == 0 ? "Подключений пока нет. Нажмите «＋», чтобы добавить." : string.Empty;
+        EmptyText.Text = profiles.Count == 0 ? "Подключений пока нет. Нажмите «＋», чтобы добавить."
+            : shown.Count == 0 ? "Показываются только подключения к кластерам, а их нет. Подключения к отдельной базе: ⚙ → «Скрывать подключения к базе»."
+            : string.Empty;
         if (selected is not null && _views.TryGetValue(selected, out var item))
             item.IsSelected = true;
         ApplySearch();
@@ -371,7 +407,9 @@ public partial class DbExplorerPanel : UserControl
                 var databases = await CachedAsync(node.Key, () => provider.GetDatabasesAsync(ConnectionString(node.ConnectionId, null), default));
                 var profile = Profile(node.ConnectionId);
                 return databases
-                    .Where(d => !_hideSystem || !d.IsSystem || string.Equals(d.Name, profile?.Database, StringComparison.OrdinalIgnoreCase))
+                    // Базу самого подключения показываем всегда: так видно, что к ней нет доступа.
+                    .Where(d => string.Equals(d.Name, profile?.Database, StringComparison.OrdinalIgnoreCase)
+                                || (!_hideSystem || !d.IsSystem) && (!_hideUnavailable || d.IsAvailable))
                     .Select(d => Build(new ExplorerNode
                     {
                         Type = NodeType.Database,

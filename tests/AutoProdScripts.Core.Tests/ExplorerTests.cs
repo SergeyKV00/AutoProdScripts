@@ -111,7 +111,28 @@ public sealed class ExplorerStateTests : IDisposable
     }
 
     [Fact]
-    public void DefaultsToConnectionsView() => Assert.Equal(ExplorerView.Connections, new ExplorerStateStore(_directory).Load().View);
+    public void DefaultsShowEverySection()
+    {
+        var state = new ExplorerStateStore(_directory).Load();
+        Assert.Empty(state.HiddenSections);
+        Assert.True(state.HideDatabaseConnections);
+        Assert.False(state.ConnectionsCollapsed);
+        Assert.False(state.LibraryCollapsed);
+        Assert.Equal(ExplorerState.DefaultLibraryShare, state.LibraryShare);
+    }
+
+    [Fact]
+    public void AllSectionsCannotBeHidden()
+    {
+        var state = ExplorerStateStore.Normalize(new ExplorerState
+        {
+            HiddenSections = [ExplorerSection.Library, ExplorerSection.Connections, ExplorerSection.OpenEditors, ExplorerSection.Library],
+            LibraryShare = double.NaN
+        });
+        Assert.Empty(state.HiddenSections);
+        Assert.Equal(ExplorerState.DefaultLibraryShare, state.LibraryShare);
+        Assert.Equal(0.9, ExplorerStateStore.Normalize(new ExplorerState { LibraryShare = 5 }).LibraryShare);
+    }
 
     [Fact]
     public void SurvivesReload()
@@ -119,16 +140,25 @@ public sealed class ExplorerStateTests : IDisposable
         var id = Guid.NewGuid();
         new ExplorerStateStore(_directory).Save(new ExplorerState
         {
-            View = ExplorerView.Library,
+            ConnectionsCollapsed = true,
+            HiddenSections = [ExplorerSection.OpenEditors, ExplorerSection.OpenEditors],
+            LibraryShare = 0.3,
             HideSystemObjects = false,
+            HideUnavailableDatabases = false,
+            HideDatabaseConnections = false,
             HiddenKinds = [DbObjectKind.User, DbObjectKind.User],
             Expanded = ["c:1", "c:1", " "],
             Connected = [id, Guid.Empty]
         });
 
         var loaded = new ExplorerStateStore(_directory).Load();
-        Assert.Equal(ExplorerView.Library, loaded.View);
+        Assert.True(loaded.ConnectionsCollapsed);
+        Assert.False(loaded.LibraryCollapsed);
+        Assert.Equal([ExplorerSection.OpenEditors], loaded.HiddenSections);
+        Assert.Equal(0.3, loaded.LibraryShare);
         Assert.False(loaded.HideSystemObjects);
+        Assert.False(loaded.HideUnavailableDatabases);
+        Assert.False(loaded.HideDatabaseConnections);
         Assert.Equal([DbObjectKind.User], loaded.HiddenKinds);
         Assert.Equal(["c:1"], loaded.Expanded);
         Assert.Equal([id], loaded.Connected);
@@ -139,7 +169,9 @@ public sealed class ExplorerStateTests : IDisposable
     {
         Directory.CreateDirectory(_directory);
         File.WriteAllText(Path.Combine(_directory, "explorer.json"), "[не json");
-        Assert.True(new ExplorerStateStore(_directory).Load().HideSystemObjects);
+        var loaded = new ExplorerStateStore(_directory).Load();
+        Assert.True(loaded.HideSystemObjects);
+        Assert.True(loaded.HideUnavailableDatabases);
     }
 }
 

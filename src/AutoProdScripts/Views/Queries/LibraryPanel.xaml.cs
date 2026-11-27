@@ -11,20 +11,14 @@ namespace AutoProdScripts.Views.Queries;
 
 public partial class LibraryPanel : UserControl
 {
-    private const int RecentLimit = 20;
-    private const int ViewAll = 0;
-    private const int ViewFavorites = 1;
-    private const int ViewRecent = 2;
-
     private readonly HashSet<string> _collapsed = new(StringComparer.CurrentCultureIgnoreCase);
+    private readonly LibraryFilter _filter = new();
     private bool _loading = true;
     private Guid? _selected;
 
     public LibraryPanel()
     {
         InitializeComponent();
-        ViewBox.ItemsSource = new[] { "Все скрипты", "Избранное", "Недавно запущенные" };
-        ViewBox.SelectedIndex = ViewAll;
     }
 
     public event Action<Guid>? OpenRequested;
@@ -32,7 +26,8 @@ public partial class LibraryPanel : UserControl
     public event Action<Guid>? DeleteRequested;
     public event Action? NewChainRequested;
 
-    private void NewChain_Click(object sender, RoutedEventArgs e) => NewChainRequested?.Invoke();
+    /// <summary>Новая цепочка (меню «⋯» секции «Библиотека»).</summary>
+    public void NewChain() => NewChainRequested?.Invoke();
 
     public void Initialize()
     {
@@ -69,30 +64,108 @@ public partial class LibraryPanel : UserControl
         Rebuild();
     }
 
-    private void Reload()
+    public void Reload()
     {
-        _loading = true;
-        var entries = Entries();
-        FillFilter(ConnectionFilter, "Все подключения", entries.SelectMany(e => e.Connections));
-        FillFilter(TagFilter, "Все теги", entries.SelectMany(e => e.Item.Tags));
         _loading = false;
+        // Подключения и теги, которых больше нет, из фильтра убираем.
+        _filter.Prune(Entries());
         Rebuild();
     }
 
-    private static void FillFilter(ComboBox box, string all, IEnumerable<string> values)
+    // ---------- фильтры ----------
+
+    private void FilterButton_Click(object sender, RoutedEventArgs e)
     {
-        var selected = (box.SelectedItem as ComboBoxItem)?.Tag as string;
-        box.Items.Clear();
-        box.Items.Add(new ComboBoxItem { Content = all });
-        box.SelectedIndex = 0;
-        foreach (var value in values.Distinct(StringComparer.CurrentCultureIgnoreCase)
-                     .Order(StringComparer.CurrentCultureIgnoreCase))
+        var entries = Entries();
+        var menu = new ContextMenu { PlacementTarget = FilterButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var reset = new MenuItem { Header = "Сбросить фильтры" };
+
+        MenuItem Check(string header, bool value, Action<bool> set)
         {
-            var item = new ComboBoxItem { Content = value, Tag = value };
-            box.Items.Add(item);
-            if (string.Equals(value, selected, StringComparison.CurrentCultureIgnoreCase))
-                box.SelectedItem = item;
+            var item = new MenuItem { Header = header, IsCheckable = true, IsChecked = value, StaysOpenOnClick = true };
+            item.Click += (_, _) =>
+            {
+                set(item.IsChecked);
+                FilterChanged();
+                reset.IsEnabled = !_filter.IsEmpty;
+            };
+            return item;
         }
+
+        MenuItem Values(string header, IEnumerable<string> values, HashSet<string> selected)
+        {
+            var parent = new MenuItem { Header = header };
+            foreach (var value in values.Distinct(StringComparer.CurrentCultureIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase))
+                parent.Items.Add(Check(value, selected.Contains(value), on =>
+                {
+                    if (on)
+                        selected.Add(value);
+                    else
+                        selected.Remove(value);
+                }));
+            if (parent.Items.Count == 0)
+                parent.Items.Add(new MenuItem { Header = "нет", IsEnabled = false });
+            return parent;
+        }
+
+        menu.Items.Add(Check("Избранное", _filter.Favorites, on => _filter.Favorites = on));
+        menu.Items.Add(Check("Недавно запущенные", _filter.Recent, on => _filter.Recent = on));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Values("Подключение", entries.SelectMany(x => x.Connections), _filter.Connections));
+        menu.Items.Add(Values("Теги", entries.SelectMany(x => x.Item.Tags), _filter.Tags));
+        menu.Items.Add(new Separator());
+        reset.IsEnabled = !_filter.IsEmpty;
+        reset.Click += (_, _) =>
+        {
+            _filter.Clear();
+            FilterChanged();
+        };
+        menu.Items.Add(reset);
+        menu.IsOpen = true;
+    }
+
+    private void FilterChanged()
+    {
+        ShowChips();
+        Rebuild();
+    }
+
+    private void ShowChips()
+    {
+        ChipsHost.Children.Clear();
+        foreach (var chip in _filter.Chips())
+            ChipsHost.Children.Add(Chip(chip));
+        ChipsHost.Visibility = ChipsHost.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var count = _filter.Chips().Count;
+        FilterButton.Content = count > 0 ? $"⛉ Фильтр ({count})" : "⛉ Фильтр";
+    }
+
+    private Border Chip(LibraryFilterChip chip)
+    {
+        var text = new TextBlock { Text = chip.Title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "FgBrush");
+        var remove = new Button { Content = "×", Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(3, 0, 3, 0), ToolTip = "Снять фильтр" };
+        remove.SetResourceReference(StyleProperty, "ToolbarButton");
+        remove.Click += (_, _) =>
+        {
+            _filter.Remove(chip);
+            FilterChanged();
+        };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        panel.Children.Add(text);
+        panel.Children.Add(remove);
+        var border = new Border
+        {
+            Child = panel,
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 1, 2, 1),
+            Margin = new Thickness(0, 0, 4, 4),
+            ToolTip = chip.Title
+        };
+        border.SetResourceReference(Border.BackgroundProperty, "PanelAltBrush");
+        border.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+        return border;
     }
 
     private static List<LibraryEntry> Entries()
@@ -138,6 +211,7 @@ public partial class LibraryPanel : UserControl
     private void Filter_Changed(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!_loading)
             Rebuild();
     }
@@ -149,24 +223,11 @@ public partial class LibraryPanel : UserControl
 
         var library = App.Library;
         var all = Entries();
-        var found = LibrarySearch.Find(
-            all,
-            SearchBox.Text,
-            (ConnectionFilter.SelectedItem as ComboBoxItem)?.Tag as string,
-            (TagFilter.SelectedItem as ComboBoxItem)?.Tag as string);
-
-        var view = ViewBox.SelectedIndex;
-        if (view == ViewFavorites)
-            found = found.Where(e => library.IsFavorite(e.Item.Id)).ToList();
-        else if (view == ViewRecent)
-            found = found.Where(e => library.LastRun(e.Item.Id) is not null)
-                .OrderByDescending(e => library.LastRun(e.Item.Id))
-                .Take(RecentLimit)
-                .ToList();
+        var found = _filter.Apply(LibrarySearch.Find(all, SearchBox.Text), library.IsFavorite, library.LastRun);
 
         Tree.Items.Clear();
         // Группы дерева — только при обычном просмотре; результаты поиска идут по релевантности.
-        var grouped = view == ViewAll && string.IsNullOrWhiteSpace(SearchBox.Text);
+        var grouped = !_filter.Recent && string.IsNullOrWhiteSpace(SearchBox.Text);
         var groups = new Dictionary<string, TreeViewItem>(StringComparer.CurrentCultureIgnoreCase);
         if (grouped)
         {
@@ -186,7 +247,7 @@ public partial class LibraryPanel : UserControl
 
         EmptyText.Text = all.Count == 0
             ? "Пока пусто."
-            : found.Count == 0 ? "Ничего не найдено." : string.Empty;
+            : found.Count == 0 ? (_filter.IsEmpty ? "Ничего не найдено." : "Ничего не найдено. Проверьте фильтры.") : string.Empty;
     }
 
     private TreeViewItem GroupNode(string path, Dictionary<string, TreeViewItem> groups)

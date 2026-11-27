@@ -33,25 +33,21 @@
     </Style>
   </UserControl.Resources>
   <DockPanel Background="{DynamicResource PanelBrush}">
-    <StackPanel DockPanel.Dock="Top" Margin="8,8,8,4">
-      <DockPanel Margin="0,0,0,6">
-        <Button DockPanel.Dock="Right" Content="＋ Цепочка" Click="NewChain_Click" Margin="0"
-                Style="{StaticResource SecondaryButton}" ToolTip="Новая цепочка скриптов"/>
-        <TextBlock Text="БИБЛИОТЕКА" FontWeight="SemiBold" VerticalAlignment="Center"
-                   Foreground="{DynamicResource FgBrush}"/>
+    <StackPanel DockPanel.Dock="Top" Margin="8,4,8,4">
+      <!-- Заголовок, «Новая цепочка», импорт и экспорт — в заголовке секции Explorer (меню «⋯»). -->
+      <DockPanel>
+        <Button x:Name="FilterButton" DockPanel.Dock="Right" Content="⛉ Фильтр" Click="FilterButton_Click"
+                Margin="4,0,0,0" Padding="8,2" Style="{StaticResource ToolbarButton}"
+                ToolTip="Избранное, недавние, подключения, теги"/>
+        <Grid>
+          <TextBox x:Name="SearchBox" TextChanged="Filter_Changed" ToolTip="Поиск по названию, описанию и тексту"/>
+          <!-- Поверх поля: не должна перехватывать мышь. -->
+          <TextBlock x:Name="SearchHint" Text="Поиск скриптов и цепочек" IsHitTestVisible="False"
+                     Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource FgMutedBrush}"/>
+        </Grid>
       </DockPanel>
-      <UniformGrid Columns="2" Margin="0,0,0,8">
-        <Button Content="Импорт…" Click="Import_Click" Margin="0,0,3,0" Style="{StaticResource SecondaryButton}"
-                ToolTip="Загрузить скрипты и цепочки из файла"/>
-        <Button Content="Экспорт всего…" Click="ExportAll_Click" Margin="3,0,0,0" Style="{StaticResource SecondaryButton}"
-                ToolTip="Вся библиотека в один файл"/>
-      </UniformGrid>
-      <TextBlock Text="Поиск" Margin="0,0,0,4" TextWrapping="Wrap"
-                 Foreground="{DynamicResource FgMutedBrush}"/>
-      <TextBox x:Name="SearchBox" TextChanged="Filter_Changed"/>
-      <ComboBox x:Name="ViewBox" Margin="0,6,0,0" SelectionChanged="Filter_Changed"/>
-      <ComboBox x:Name="ConnectionFilter" Margin="0,6,0,0" SelectionChanged="Filter_Changed"/>
-      <ComboBox x:Name="TagFilter" Margin="0,6,0,0" SelectionChanged="Filter_Changed"/>
+      <!-- Активные фильтры тегами: «×» снимает фильтр. -->
+      <WrapPanel x:Name="ChipsHost" Margin="0,6,0,0" Visibility="Collapsed"/>
     </StackPanel>
     <TextBlock x:Name="ErrorText" DockPanel.Dock="Bottom" Margin="8,4" TextWrapping="Wrap" MaxHeight="80"
                Visibility="Collapsed" Foreground="{DynamicResource WarnBrush}"/>

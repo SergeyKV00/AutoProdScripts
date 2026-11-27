@@ -1,9 +1,11 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using AutoProdScripts.Core.Library;
 using AutoProdScripts.Core.Sql;
+using AutoProdScripts.Editors;
 using AutoProdScripts.Themes;
 using ICSharpCode.AvalonEdit.Highlighting;
 
@@ -27,12 +29,23 @@ public partial class ChainView
     {
         _sqlTimer.Tick += (_, _) => SqlSettled();
         StepEditor.TextChanged += (_, _) => StepSqlChanged();
+        SqlEditorCommands.Attach(StepEditor);
+        var menu = new ContextMenu();
+        menu.Items.Add(new MenuItem { Header = "Вырезать", Command = ApplicationCommands.Cut });
+        menu.Items.Add(new MenuItem { Header = "Копировать", Command = ApplicationCommands.Copy });
+        menu.Items.Add(new MenuItem { Header = "Вставить", Command = ApplicationCommands.Paste });
+        menu.Items.Add(new Separator());
+        foreach (var item in SqlEditorCommands.MenuItems(StepEditor))
+            menu.Items.Add(item);
+        StepEditor.ContextMenu = menu;
         Loaded += (_, _) =>
         {
             ApplyHighlighting();
             ThemeService.ThemeChanged -= ApplyHighlighting;
             ThemeService.ThemeChanged += ApplyHighlighting;
         };
+        // Вкладок цепочек может быть много: закрытая не должна держаться подпиской на тему.
+        Unloaded += (_, _) => ThemeService.ThemeChanged -= ApplyHighlighting;
     }
 
     private void ApplyHighlighting() =>
@@ -175,7 +188,7 @@ public partial class ChainView
     }
 
     private bool Confirm(string question) =>
-        MessageBox.Show(Window.GetWindow(this), question, "Цепочка", MessageBoxButton.YesNo, MessageBoxImage.Warning)
+        MessageBox.Show(OwnerWindow, question, "Цепочка", MessageBoxButton.YesNo, MessageBoxImage.Warning)
         == MessageBoxResult.Yes;
 
     private void ChangeScript(ChainStep step, object? choice)
@@ -288,7 +301,7 @@ public partial class ChainView
         var analysis = ReadOnlyValidator.Analyze(script.Sql);
         if (analysis.Batches.Count > 0)
         {
-            script.Parameters = analysis.Parameters
+            script.Parameters = ConditionalFragments.WithSwitches(analysis.Parameters, ConditionalFragments.Find(script.Sql))
                 .Select(name => script.Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
                                 ?? new ScriptParameter { Name = name })
                 .ToList();
@@ -300,7 +313,7 @@ public partial class ChainView
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show(Window.GetWindow(this), ex.Message, "Скрипт не сохранён", MessageBoxButton.OK,
+            MessageBox.Show(OwnerWindow, ex.Message, "Скрипт не сохранён", MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             return false;
         }
@@ -319,7 +332,7 @@ public partial class ChainView
             return true;
 
         var names = string.Join(", ", _drafts.Keys.Select(id => App.Library.Find(id)?.Name).OfType<string>());
-        var answer = MessageBox.Show(Window.GetWindow(this),
+        var answer = MessageBox.Show(OwnerWindow,
             $"Изменены скрипты из библиотеки: {names}.\n\n"
             + "«Да» — обновить их в библиотеке (изменятся везде).\n"
             + "«Нет» — оставить изменённые копии только в этой цепочке.",
@@ -366,7 +379,7 @@ public partial class ChainView
         script.ConnectionName = step.ConnectionName;
         script.RegionDatabase = step.RegionDatabase.Trim();
         var analysis = ReadOnlyValidator.Analyze(script.Sql);
-        script.Parameters = analysis.Parameters
+        script.Parameters = ConditionalFragments.WithSwitches(analysis.Parameters, ConditionalFragments.Find(script.Sql))
             .Select(name =>
             {
                 var parameter = (_described.GetValueOrDefault(name) ?? new ScriptParameter()).Clone();
@@ -376,7 +389,7 @@ public partial class ChainView
             })
             .ToList();
 
-        var dialog = new ScriptPropertiesDialog(script) { Owner = Window.GetWindow(this) };
+        var dialog = new ScriptPropertiesDialog(script) { Owner = OwnerWindow };
         if (dialog.ShowDialog() != true || dialog.Saved is not { } saved)
             return;
 
