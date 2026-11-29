@@ -28,6 +28,7 @@ public partial class QueriesView : UserControl
         _checkTimer.Tick += (_, _) => CheckScript();
         InitializeSession();
         InitializePreview();
+        InitializeLinks();
         Editor.TextChanged += (_, _) =>
         {
             if (_switching || _active is null)
@@ -49,6 +50,8 @@ public partial class QueriesView : UserControl
             ApplyHighlighting();
             ThemeService.ThemeChanged += ApplyHighlighting;
             App.Connections.Changed += ReloadConnections;
+            // Названия подключений в связанных скриптах.
+            App.Connections.Changed += RefreshLinks;
             App.Connections.Changed += () => QueryLog.Action("Список подключений изменён.");
             App.Connections.Changed += () =>
             {

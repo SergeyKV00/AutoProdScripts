@@ -102,6 +102,62 @@ public sealed class ScriptLibrary
         return copy.Clone();
     }
 
+    /// <summary>Скрипты и цепочки, у которых этот скрипт указан связанным.</summary>
+    public IReadOnlyList<LibraryItem> LinkingTo(Guid scriptId) => GetAll().Cast<LibraryItem>()
+        .Concat(GetChains())
+        .Where(item => item.Links.Any(link => link.ScriptId == scriptId))
+        .ToList();
+
+    /// <summary>Связи скрипта или цепочки; null — такой записи в библиотеке нет.</summary>
+    public IReadOnlyList<ScriptLink>? LinksOf(Guid ownerId) =>
+        ((LibraryItem?)Find(ownerId) ?? FindChain(ownerId))?.Links;
+
+    /// <summary>Добавляет связь скрипта или цепочки со скриптом либо меняет тип и комментарий имеющейся.</summary>
+    public void SetLink(Guid ownerId, ScriptLink link)
+    {
+        if (link.ScriptId == ownerId)
+            throw new InvalidOperationException("Скрипт нельзя связать с самим собой.");
+        ChangeLinks(ownerId, links =>
+        {
+            var index = links.FindIndex(existing => existing.ScriptId == link.ScriptId);
+            // Новая связь — только с имеющимся скриптом; старую на пропавший всё равно можно изменить.
+            if (index < 0 && !_scripts.ContainsKey(link.ScriptId))
+                throw new InvalidOperationException("Связываемый скрипт удалён из библиотеки.");
+
+            if (index < 0)
+                links.Add(link.Clone());
+            else
+                links[index] = link.Clone();
+            return true;
+        });
+    }
+
+    /// <summary>Убирает только связь: сам связанный скрипт остаётся в библиотеке.</summary>
+    public void RemoveLink(Guid ownerId, Guid linkedId)
+    {
+        if (LinksOf(ownerId) is not null)
+            ChangeLinks(ownerId, links => links.RemoveAll(link => link.ScriptId == linkedId) > 0);
+    }
+
+    /// <param name="change">Правит список; false — менять нечего.</param>
+    private void ChangeLinks(Guid ownerId, Func<List<ScriptLink>, bool> change)
+    {
+        if (Find(ownerId) is { } script)
+        {
+            if (change(script.Links))
+                Save(script);
+        }
+        else if (FindChain(ownerId) is { } chain)
+        {
+            if (change(chain.Links))
+                SaveChain(chain);
+        }
+        else
+        {
+            throw new InvalidOperationException("Запись удалена из библиотеки.");
+        }
+    }
+
     public LibraryScript Duplicate(Guid id)
     {
         var copy = _scripts[id].Clone();
@@ -124,6 +180,23 @@ public sealed class ScriptLibrary
         File.Delete(PathFor(_chains.ContainsKey(id) ? _chainsDirectory : _scriptsDirectory, id));
         _scripts.Remove(id);
         _chains.Remove(id);
+        // Связи на удалённый скрипт вели бы в никуда.
+        foreach (var script in _scripts.Values.Where(s => s.Links.Any(link => link.ScriptId == id)).ToList())
+        {
+            var copy = script.Clone();
+            copy.Links.RemoveAll(link => link.ScriptId == id);
+            Write(PathFor(_scriptsDirectory, copy.Id), copy);
+            _scripts[copy.Id] = copy;
+        }
+
+        foreach (var chain in _chains.Values.Where(c => c.Links.Any(link => link.ScriptId == id)).ToList())
+        {
+            var copy = chain.Clone();
+            copy.Links.RemoveAll(link => link.ScriptId == id);
+            Write(PathFor(_chainsDirectory, copy.Id), copy);
+            _chains[copy.Id] = copy;
+        }
+
         _state.Favorites.Remove(id);
         _state.LastRun.Remove(id);
         Write(_statePath, _state);
@@ -138,6 +211,16 @@ public sealed class ScriptLibrary
         item.Description = item.Description.Trim();
         item.Tags = ParseTags(string.Join(',', item.Tags));
         item.UpdatedUtc = DateTime.UtcNow;
+        // На себя не ссылаемся, на один скрипт — одна связь.
+        item.Links = item.Links.Where(link => link.ScriptId != item.Id && link.ScriptId != Guid.Empty)
+            .DistinctBy(link => link.ScriptId)
+            .ToList();
+        foreach (var link in item.Links)
+        {
+            link.Comment = link.Comment.Trim();
+            if (link.Comment.Length > ScriptLink.MaxCommentLength)
+                link.Comment = link.Comment[..ScriptLink.MaxCommentLength];
+        }
 
         if (item.Name.Length == 0)
             throw new InvalidOperationException(noName);

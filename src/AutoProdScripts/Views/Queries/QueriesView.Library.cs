@@ -105,6 +105,7 @@ public partial class QueriesView
 
         if (_active is { IsChain: false })
             UpdateHeader();
+        RefreshLinks();
         RefreshChrome();
         ScheduleSessionSave();
     }
@@ -300,6 +301,7 @@ public partial class QueriesView
         doc.DraftText = doc.DraftName = string.Empty;
         ApplyMetadata(doc, saved);
         SelectInLibrary();
+        RefreshLinks();
         doc.Results.Summary = "Скрипт сохранён в библиотеке.";
         QueryLog.Action($"Скрипт добавлен в библиотеку: «{saved.Name}».");
         UpdateHeader();
@@ -363,7 +365,11 @@ public partial class QueriesView
         var open = _documents.Any(d => d.ScriptId == id)
             ? "\n\nОткрытая вкладка останется как несохранённый черновик."
             : string.Empty;
-        var answer = MessageBox.Show(Window.GetWindow(this), $"Удалить скрипт «{script.Name}» из библиотеки?{warning}{open}",
+        var linking = App.Library.LinkingTo(id);
+        var links = linking.Count == 0
+            ? string.Empty
+            : $"\n\nОн указан связанным здесь, эти связи будут убраны: {string.Join(", ", linking.Select(s => s.Name))}.";
+        var answer = MessageBox.Show(Window.GetWindow(this), $"Удалить скрипт «{script.Name}» из библиотеки?{warning}{links}{open}",
             "Библиотека", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer != MessageBoxResult.Yes)
             return;

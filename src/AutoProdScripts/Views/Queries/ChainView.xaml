@@ -150,6 +150,13 @@
           </DockPanel>
         </Grid>
       </TabItem>
+
+      <TabItem x:Name="LinksTab" Header="Связанные скрипты">
+        <!-- Карточки не растягиваем на всю ширину раздела. -->
+        <Grid Background="{DynamicResource PanelBrush}">
+          <queries:LinksPanel x:Name="Links" Width="560" HorizontalAlignment="Left"/>
+        </Grid>
+      </TabItem>
     </TabControl>
   </DockPanel>
 </UserControl>

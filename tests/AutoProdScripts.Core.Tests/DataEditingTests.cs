@@ -232,18 +232,73 @@ public sealed class DataEditingRunnerTests : IDisposable
         Assert.Equal(2, await Sum());
     }
 
-    [LocalDbFact]
-    public async Task CancellationRollsBack()
+    /// <summary>Сколько запросов с этой пометкой в тексте ещё выполняется на сервере.</summary>
+    private static int Running(string marker)
+    {
+        using var connection = new SqlConnection(LocalDbFactAttribute.ConnectionString);
+        connection.Open();
+        using var command = new SqlCommand(
+            "SELECT COUNT(*) FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t "
+            + "WHERE r.session_id <> @@SPID AND CHARINDEX(@marker, t.text) > 0", connection);
+        command.Parameters.AddWithValue("@marker", marker);
+        return (int)command.ExecuteScalar();
+    }
+
+    [LocalDbTheory]
+    [InlineData("SET NOCOUNT ON; DECLARE @i int = 0; WHILE 1 = 1 SET @i = 1 - @i")]
+    [InlineData("DECLARE @i int = 0; WHILE 1 = 1 SET @i = 1 - @i")]
+    [InlineData("WHILE 1 = 1 PRINT 'x'")]
+    [InlineData("WHILE 1 = 1 SELECT 1 WHERE 1 = 0")]
+    [InlineData("SELECT 1; DECLARE @i int = 0; WHILE 1 = 1 SET @i = 1 - @i")]
+    public async Task CancellationStopsTheServerAndRollsBack(string endless)
     {
         Create();
-        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var marker = "cancel-" + Guid.NewGuid().ToString("N");
+        using var source = new CancellationTokenSource();
+        var run = Run($"/* {marker} */ UPDATE {{T}} SET a = 1; {endless}", token: source.Token);
+        await Task.Delay(1500);
 
-        // Бесконечный цикл, а не «тяжёлый» запрос: тот сервер иногда успевал посчитать до отмены.
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(
-            "UPDATE {T} SET a = 1; SELECT 1; DECLARE @i int = 0; WHILE 1 = 1 SET @i = 1 - @i",
-            token: source.Token));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        source.Cancel();
+        // Cancel() вызывает поток интерфейса — он не должен ждать сервер.
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"Cancel() занял {watch.Elapsed}");
 
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"отмена заняла {watch.Elapsed}");
+        Assert.Equal(0, Running(marker));
         Assert.Equal(0, await Sum());
+    }
+
+    [LocalDbTheory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(30)]
+    [InlineData(100)]
+    public async Task EarlyCancellationIsNotLost(int milliseconds)
+    {
+        Create();
+        var marker = "early-" + Guid.NewGuid().ToString("N");
+        using var source = new CancellationTokenSource(milliseconds);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(
+            $"/* {marker} */ UPDATE {{T}} SET a = 1; DECLARE @i int = 0; WHILE 1 = 1 SET @i = 1 - @i",
+            token: source.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(0, Running(marker));
+        Assert.Equal(0, await Sum());
+    }
+
+    [LocalDbFact]
+    public async Task EndlessLoopStillTimesOut()
+    {
+        var result = await QueryRunner.RunAsync(new QueryRequest
+        {
+            ConnectionString = LocalDbFactAttribute.ConnectionString,
+            Sql = "DECLARE @i int = 0; WHILE 1 = 1 SET @i = 1 - @i",
+            CommandTimeoutSeconds = 2
+        }, default);
+
+        Assert.Contains("таймаут", result.Error);
     }
 
     [LocalDbFact]

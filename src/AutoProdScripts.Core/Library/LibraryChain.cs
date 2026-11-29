@@ -90,6 +90,7 @@ public sealed class LibraryChain : LibraryItem
         copy.Tags = Tags.ToList();
         copy.Parameters = Parameters.Select(p => p.Clone()).ToList();
         copy.Steps = Steps.Select(s => s.Clone()).ToList();
+        copy.Links = Links.Select(l => l.Clone()).ToList();
         return copy;
     }
 }

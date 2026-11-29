@@ -200,6 +200,7 @@ public partial class QueriesView
         var view = new ChainView();
         view.Open(chain);
         view.NewScriptRequested += () => NewScript();
+        view.LinkOpenRequested += OpenScript;
         view.BusyChanged += _ => RefreshChrome();
         view.TitleChanged += RefreshChrome;
         return AddDocument(new QueryDocument(view), index);
@@ -232,6 +233,7 @@ public partial class QueriesView
             ShowConnection(doc);
             ShowBusy(doc.IsRunning);
             CheckScript();
+            RefreshLinks();
         }
 
         SelectInLibrary();

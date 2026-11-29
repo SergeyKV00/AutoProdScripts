@@ -30,6 +30,11 @@ public sealed class LocalDbFactAttribute : FactAttribute
     }
 }
 
+public sealed class LocalDbTheoryAttribute : TheoryAttribute
+{
+    public LocalDbTheoryAttribute() => Skip = new LocalDbFactAttribute().Skip;
+}
+
 public class QueryRunnerTests
 {
     private static Task<QueryResult> Run(

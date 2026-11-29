@@ -95,9 +95,22 @@ public static partial class LibraryExchange
         package.Scripts.AddRange(scripts.Values.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase));
         Strip(package);
 
-        var texts = package.Scripts.Select(s => (s.Name, Text: s.Sql + "\n" + s.Description))
+        // Связанные скрипты сами в файл не добавляются — о недостающих говорим.
+        var left = package.Items.SelectMany(s => s.Links)
+            .Where(link => !scripts.ContainsKey(link.ScriptId))
+            .Select(link => library.Find(link.ScriptId)?.Name)
+            .OfType<string>()
+            .Distinct()
+            .Order(StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        if (left.Count > 0)
+            warnings.Add($"Связанные скрипты не вошли в файл: {string.Join(", ", left.Select(n => $"«{n}»"))}.");
+
+        var texts = package.Scripts.Select(s => (s.Name, Text: s.Sql + "\n" + s.Description + "\n"
+                                                           + string.Join('\n', s.Links.Select(l => l.Comment))))
             .Concat(package.Chains.Select(c => (c.Name, Text: string.Join('\n',
-                c.Steps.Select(s => s.Inline?.Sql + "\n" + s.EmptyMessage).Append(c.Description)))));
+                c.Steps.Select(s => s.Inline?.Sql + "\n" + s.EmptyMessage).Append(c.Description)
+                    .Concat(c.Links.Select(l => l.Comment))))));
         var suspicious = texts.Where(t => LongNumber().IsMatch(t.Text)).Select(t => $"«{t.Name}»").ToList();
         if (suspicious.Count > 0)
             warnings.Add($"Похоже на ИИН или БИН в тексте: {string.Join(", ", suspicious)}. Проверьте перед отправкой.");
@@ -182,6 +195,7 @@ public static partial class LibraryExchange
         int added = 0, updated = 0, skipped = 0;
         var errors = new List<string>();
         var copiedScripts = new Dictionary<Guid, Guid>();
+        var imported = new List<Guid>();
 
         ImportAction ActionFor(LibraryItem item) => actions.GetValueOrDefault(item.Id, ImportAction.Skip);
 
@@ -206,15 +220,38 @@ public static partial class LibraryExchange
 
             // Свои значения по умолчанию при обновлении не теряются: в файле их нет по определению.
             if (local is not null)
+            {
                 KeepDefaults(script.Parameters, local.Parameters);
+                // Свои связи при обновлении тоже остаются; на один скрипт берётся связь из файла.
+                script.Links.AddRange(local.Links.Where(own => script.Links.All(l => l.ScriptId != own.ScriptId)).ToList());
+            }
+
             script.Name = library.MakeUniqueName(script.Name, script.Group, script.Id);
 
             if (Try(source, () => library.Save(script)))
             {
                 if (script.Id != source.Id)
                     copiedScripts[source.Id] = script.Id;
+                imported.Add(script.Id);
                 _ = local is null ? added++ : updated++;
             }
+        }
+
+        // Связи импортированных скриптов должны вести на копии из этого же файла, а не на прежние.
+        foreach (var id in imported)
+        {
+            var script = library.Find(id)!;
+            var changed = false;
+            foreach (var link in script.Links)
+            {
+                if (!copiedScripts.TryGetValue(link.ScriptId, out var copy))
+                    continue;
+                link.ScriptId = copy;
+                changed = true;
+            }
+
+            if (changed)
+                Try(script, () => library.Save(script));
         }
 
         foreach (var source in package.Chains)
@@ -240,6 +277,13 @@ public static partial class LibraryExchange
                 }
             }
 
+            // Связи ведут на копии скриптов из этого же файла.
+            foreach (var link in chain.Links)
+            {
+                if (copiedScripts.TryGetValue(link.ScriptId, out var copy))
+                    link.ScriptId = copy;
+            }
+
             var local = library.FindChain(chain.Id);
             if (action == ImportAction.Copy || action == ImportAction.Add && local is not null)
             {
@@ -248,7 +292,10 @@ public static partial class LibraryExchange
             }
 
             if (local is not null)
+            {
                 KeepDefaults(chain.Parameters, local.Parameters);
+                chain.Links.AddRange(local.Links.Where(own => chain.Links.All(l => l.ScriptId != own.ScriptId)).ToList());
+            }
             chain.Name = library.MakeUniqueName(chain.Name, chain.Group, chain.Id, chain: true);
 
             if (Try(source, () => library.SaveChain(chain)))

@@ -16,7 +16,12 @@ public abstract class LibraryItem
     public List<string> Tags { get; set; } = new();
     public DateTime UpdatedUtc { get; set; }
 
+    /// <summary>Связанные скрипты (и у скрипта, и у цепочки), по одной связи на скрипт.</summary>
+    public List<ScriptLink> Links { get; set; } = new();
+
     /// <summary>false — в файле не хватает обязательных частей.</summary>
     internal virtual bool IsComplete => Id != Guid.Empty && Name is not null && Description is not null
-                                        && Group is not null && Tags is not null;
+                                        && Group is not null && Tags is not null
+                                        && Links is not null
+                                        && Links.All(l => l?.Comment is not null && Enum.IsDefined(l.Type));
 }

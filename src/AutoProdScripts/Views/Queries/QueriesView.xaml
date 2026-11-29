@@ -261,26 +261,29 @@
             <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
                           ResizeDirection="Columns" Background="{DynamicResource BorderBrush}"/>
 
-            <DockPanel Grid.Column="2" Background="{DynamicResource PanelBrush}">
-              <DockPanel DockPanel.Dock="Top" Margin="8,6,8,0">
-                <Button DockPanel.Dock="Right" Content="Очистить" Click="ClearParameters_Click" Margin="0"
-                        Style="{StaticResource ToolbarButton}" ToolTip="Очистить введённые значения"/>
-                <TextBlock Text="ПАРАМЕТРЫ" FontWeight="SemiBold" VerticalAlignment="Center"
-                           Foreground="{DynamicResource FgBrush}"/>
-              </DockPanel>
-              <TextBlock DockPanel.Dock="Bottom" Text="Enter или F5 — выполнить" Margin="8,4"
-                         Foreground="{DynamicResource FgMutedBrush}"/>
-              <Button x:Name="PreviewButton" DockPanel.Dock="Bottom" Content="Показать итоговый скрипт"
-                      Click="TogglePreview_Click" Margin="8,4,8,0" Style="{StaticResource SecondaryButton}"
-                      ToolTip="Скрипт с подставленными значениями и без выключенных условных частей"/>
-              <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="8,0,8,8">
-                  <TextBlock x:Name="NoParametersText" TextWrapping="Wrap" Foreground="{DynamicResource FgMutedBrush}"
-                             Text="Появятся переменные без DECLARE (@id)."/>
-                  <StackPanel x:Name="ParametersHost"/>
-                </StackPanel>
-              </ScrollViewer>
-            </DockPanel>
+            <!-- Правая панель: значения для запуска и ссылки на другие скрипты (QueriesView.Links). -->
+            <TabControl x:Name="SideTabs" Grid.Column="2" Padding="0" Background="{DynamicResource PanelBrush}">
+              <TabItem Header="Параметры" Padding="10,5">
+                <DockPanel Background="{DynamicResource PanelBrush}">
+                  <Button DockPanel.Dock="Top" Content="Очистить" Click="ClearParameters_Click" Margin="0,4,8,0"
+                          HorizontalAlignment="Right" Style="{StaticResource ToolbarButton}"
+                          ToolTip="Очистить введённые значения"/>
+                  <Button x:Name="PreviewButton" DockPanel.Dock="Bottom" Content="Показать итоговый скрипт"
+                          Click="TogglePreview_Click" Margin="8,4,8,8" Style="{StaticResource SecondaryButton}"
+                          ToolTip="Скрипт с подставленными значениями и без выключенных условных частей"/>
+                  <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="8,0,8,8">
+                      <TextBlock x:Name="NoParametersText" TextWrapping="Wrap" Foreground="{DynamicResource FgMutedBrush}"
+                                 Text="Появятся переменные без DECLARE (@id)."/>
+                      <StackPanel x:Name="ParametersHost"/>
+                    </StackPanel>
+                  </ScrollViewer>
+                </DockPanel>
+              </TabItem>
+              <TabItem x:Name="LinksTab" Header="Связанные скрипты" Padding="10,5">
+                <queries:LinksPanel x:Name="ScriptLinks"/>
+              </TabItem>
+            </TabControl>
           </Grid>
 
           <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch"

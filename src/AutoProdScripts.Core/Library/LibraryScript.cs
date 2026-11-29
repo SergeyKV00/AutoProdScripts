@@ -38,6 +38,7 @@ public sealed class LibraryScript : LibraryItem
         var copy = (LibraryScript)MemberwiseClone();
         copy.Tags = Tags.ToList();
         copy.Parameters = Parameters.Select(p => p.Clone()).ToList();
+        copy.Links = Links.Select(l => l.Clone()).ToList();
         return copy;
     }
 }

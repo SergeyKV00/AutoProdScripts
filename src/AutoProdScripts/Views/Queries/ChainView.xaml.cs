@@ -29,7 +29,15 @@ public partial class ChainView : UserControl
         // Строки кнопок живут в общих строках раздела: здесь их только создаём.
         Bars.Children.Clear();
         InitializeStepEditor();
+        Links.OpenRequested += id => LinkOpenRequested?.Invoke(id);
+        Links.TitleChanged += title => LinksTab.Header = title;
     }
+
+    /// <summary>Открыть связанный с цепочкой скрипт.</summary>
+    public event Action<Guid>? LinkOpenRequested;
+
+    /// <summary>Связи есть только у сохранённой цепочки.</summary>
+    public void RefreshLinks() => Links.Show(IsSaved ? _chain.Id : null);
 
     /// <summary>Сохранить и «Новый скрипт» — для строки файла над вкладками.</summary>
     public FrameworkElement FileBar => FileBarPanel;
@@ -84,6 +92,7 @@ public partial class ChainView : UserControl
         LoadStepEditor();
         _baseline = Snapshot();
         UpdateTitle();
+        RefreshLinks();
         Tabs.SelectedItem = IsSaved ? RunTab : EditTab;
     }
 
@@ -666,6 +675,8 @@ public partial class ChainView : UserControl
         try
         {
             var chain = Collect();
+            // Связи меняются прямо в библиотеке — копия во вкладке не должна вернуть прежние.
+            chain.Links = App.Library.FindChain(chain.Id)?.Links.ToList() ?? chain.Links;
             foreach (var parameter in chain.Parameters.Where(p => p.DefaultValue is not null))
                 new SqlParameterValue(parameter.Name, parameter.Kind, parameter.DefaultValue).ToSqlParameter();
             _chain = App.Library.SaveChain(chain);
@@ -683,6 +694,7 @@ public partial class ChainView : UserControl
         LoadStepEditor();
         _baseline = Snapshot();
         UpdateTitle();
+        RefreshLinks();
         Results.Summary = "Цепочка сохранена.";
         return true;
     }

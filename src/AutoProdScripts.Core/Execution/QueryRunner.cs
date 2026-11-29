@@ -213,7 +213,7 @@ public static partial class QueryRunner
         }
         catch (Exception ex) when (cancellationToken.IsCancellationRequested
                                    && outcome is not (ChangeOutcome.Committed or ChangeOutcome.Unknown)
-                                   && ex is SqlException or InvalidOperationException)
+                                   && ex is SqlException or InvalidOperationException or OperationCanceledException)
         {
             log.SystemQuery($"Выполнение отменено ({target})", level: ActivityLevel.Warning);
             throw new OperationCanceledException(cancellationToken);
@@ -293,6 +293,10 @@ public static partial class QueryRunner
         ActivityLog.Shared.SystemQuery($"Временная таблица {table.Name}: колонок {table.Columns.Count}, передано строк {table.Rows.Count}");
     }
 
+    /// <summary>
+    /// Пакет читается синхронно в потоке пула. При асинхронном чтении цикл в скрипте шлёт ответы без пауз,
+    /// SqlClient не отпускает внутреннюю блокировку, и отмена зависает до таймаута, а сервер продолжает работать.
+    /// </summary>
     /// <returns>Обрезан ли набор по лимиту строк и сколько строк изменил пакет (-1 — неизвестно).</returns>
     private static async Task<(bool Truncated, int Affected)> RunBatchAsync(
         SqlConnection connection,
@@ -313,10 +317,63 @@ public static partial class QueryRunner
         foreach (var name in batch.Parameters)
             command.Parameters.Add(values[name].ToSqlParameter());
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Отмена уходит из пула: вызвавший Cancel() поток (интерфейс) не должен ждать сервер.
+        await using var registration = cancellationToken.Register(
+            () => _ = Task.Run(() => CancelUntilFinishedAsync(command, finished.Task)));
+        try
+        {
+            return await Task.Run(
+                () => ReadBatch(command, request.MaxRows, readToEnd, resultSets, cancellationToken),
+                CancellationToken.None);
+        }
+        finally
+        {
+            finished.TrySetResult();
+        }
+    }
+
+    // Cancel, пришедший до начала выполнения, SqlClient пропускает — повторяем, пока пакет не закончится.
+    private static async Task CancelUntilFinishedAsync(SqlCommand command, Task finished)
+    {
+        while (!finished.IsCompleted)
+        {
+            try
+            {
+                command.Cancel();
+            }
+            catch (Exception ex) when (ex is SqlException or InvalidOperationException)
+            {
+                // Соединение уже разорвано — выполнять на сервере нечего.
+            }
+
+            await Task.WhenAny(finished, Task.Delay(200)).ConfigureAwait(false);
+        }
+    }
+
+    private static (bool Truncated, int Affected) ReadBatch(
+        SqlCommand command,
+        int maxRows,
+        bool readToEnd,
+        List<QueryResultSet> resultSets,
+        CancellationToken cancellationToken)
+    {
+        // Остановку шлём из читающего потока до выхода: иначе закрытие reader дочитывает бесконечный поток.
+        void StopIfCancelled()
+        {
+            if (!cancellationToken.IsCancellationRequested)
+                return;
+            command.Cancel();
+            throw new OperationCanceledException(cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using var reader = command.ExecuteReader();
         var anyTruncated = false;
         do
         {
+            // Прерванный сервером пакет может закончиться и без исключения.
+            StopIfCancelled();
             if (reader.FieldCount == 0)
                 continue;
 
@@ -327,9 +384,10 @@ public static partial class QueryRunner
             var rows = new List<object?[]>();
             var truncated = false;
 
-            while (await reader.ReadAsync(cancellationToken))
+            while (reader.Read())
             {
-                if (rows.Count >= request.MaxRows)
+                StopIfCancelled();
+                if (rows.Count >= maxRows)
                 {
                     truncated = true;
                     if (!readToEnd)
@@ -349,8 +407,9 @@ public static partial class QueryRunner
                 command.Cancel();
                 return (true, -1);
             }
-        } while (await reader.NextResultAsync(cancellationToken));
+        } while (reader.NextResult());
 
+        StopIfCancelled();
         return (anyTruncated, reader.RecordsAffected);
     }
 
