@@ -33,6 +33,9 @@
         <Button x:Name="CopyButton" Content="Копировать" Click="Copy_Click" IsEnabled="False"
                 Style="{StaticResource SecondaryButton}"
                 ToolTip="Выделенные ячейки или весь набор, с заголовками"/>
+        <Button x:Name="ExcelButton" Content="Экспорт в Excel…" Click="Excel_Click" IsEnabled="False"
+                Style="{StaticResource SecondaryButton}"
+                ToolTip="Выбор результатов, имён листов и колонок. Все значения сохраняются как текст"/>
         <Button x:Name="ExportButton" Content="Экспорт в CSV…" Click="Export_Click" IsEnabled="False"
                 Style="{StaticResource SecondaryButton}"/>
       </StackPanel>

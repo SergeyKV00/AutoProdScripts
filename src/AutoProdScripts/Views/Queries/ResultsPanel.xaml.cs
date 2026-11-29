@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 namespace AutoProdScripts.Views.Queries;
 
-/// <summary>Наборы результатов, сообщения, копирование и CSV — общее для скриптов и цепочек.</summary>
+/// <summary>Наборы результатов, сообщения, копирование, Excel и CSV — общее для скриптов и цепочек.</summary>
 public partial class ResultsPanel : UserControl
 {
     // Выбор группировки сохраняется между запусками до закрытия приложения.
@@ -30,8 +30,11 @@ public partial class ResultsPanel : UserControl
     public string Messages => MessagesBox.Text;
 
     /// <summary>Выделяет итог, когда данным нельзя доверять полностью.</summary>
-    public void Warn(bool warn) =>
+    public void Warn(bool warn)
+    {
+        _warned = warn;
         SummaryText.SetResourceReference(TextBlock.ForegroundProperty, warn ? "WarnBrush" : "FgMutedBrush");
+    }
 
     public static string Seconds(TimeSpan elapsed) => elapsed.TotalSeconds.ToString("0.00", CultureInfo.CurrentCulture) + " с";
 
@@ -40,6 +43,8 @@ public partial class ResultsPanel : UserControl
         while (ResultTabs.Items.Count > 1)
             ResultTabs.Items.RemoveAt(0);
         MessagesBox.Clear();
+        _results = [];
+        _shownSummary = string.Empty;
         SummaryText.Text = string.Empty;
         Warn(false);
         ResultTabs.SelectedItem = MessagesTab;
@@ -74,6 +79,8 @@ public partial class ResultsPanel : UserControl
 
         MessagesBox.Text = messages.Count == 0 ? "Выполнено без сообщений." : string.Join(Environment.NewLine, messages);
         SummaryText.Text = summary;
+        _results = sets;
+        _shownSummary = summary;
         ResultTabs.SelectedIndex = !openMessages && sets.Count > 0 ? 0 : ResultTabs.Items.Count - 1;
         UpdateButtons();
     }
@@ -209,6 +216,8 @@ public partial class ResultsPanel : UserControl
         var hasResult = CurrentResult() is not null;
         CopyButton.IsEnabled = hasResult;
         ExportButton.IsEnabled = hasResult;
+        // Excel выбирает наборы сам, поэтому доступен и на вкладке «Сообщения».
+        ExcelButton.IsEnabled = _results.Count > 0;
 
         var current = CurrentResult();
         GroupBox.Visibility = current?.Set.RowGroups is not null ? Visibility.Visible : Visibility.Collapsed;

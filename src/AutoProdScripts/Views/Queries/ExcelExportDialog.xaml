@@ -1,0 +1,78 @@
+<Window x:Class="AutoProdScripts.Views.Queries.ExcelExportDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Экспорт в Excel"
+        Width="720"
+        Height="520"
+        MinWidth="660"
+        MinHeight="360"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource FgBrush}">
+  <DockPanel Margin="16">
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom">
+        <Button Content="Отмена" IsCancel="True" Style="{StaticResource SecondaryButton}" Width="100"/>
+        <Button x:Name="ExportButton" Content="Экспортировать…" IsDefault="True" Click="Export_Click"
+                Width="140" Margin="8,0,0,0"/>
+      </StackPanel>
+      <TextBlock x:Name="ErrorText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"
+                 Foreground="{DynamicResource WarnBrush}"/>
+    </DockPanel>
+
+    <DockPanel x:Name="SheetsPane" DockPanel.Dock="Left" Width="240" Margin="0,0,12,0">
+      <TextBlock DockPanel.Dock="Top" Text="Результаты (каждый — свой лист)" Margin="0,0,0,6"/>
+      <ListBox x:Name="SheetList" SelectionChanged="SheetList_SelectionChanged"
+               HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <DockPanel Background="Transparent">
+              <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Include}" VerticalAlignment="Center"
+                        Margin="0,0,6,0" ToolTip="Выгружать этот результат"/>
+              <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Caption}"/>
+            </DockPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+
+    <DockPanel>
+      <TextBlock DockPanel.Dock="Top" Text="Имя листа" Margin="0,0,0,6"/>
+      <TextBox x:Name="NameBox" DockPanel.Dock="Top" MaxLength="31" TextChanged="NameBox_TextChanged"/>
+      <DockPanel DockPanel.Dock="Top" Margin="0,12,0,6">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button Content="Все" Click="AllColumns_Click" Style="{StaticResource SecondaryButton}"/>
+          <Button Content="Снять все" Click="NoColumns_Click" Style="{StaticResource SecondaryButton}" Margin="6,0,0,0"/>
+          <Button x:Name="UpButton" Content="▲ Выше" Click="Up_Click" Style="{StaticResource SecondaryButton}"
+                  Margin="12,0,0,0" ToolTip="Alt+↑"/>
+          <Button x:Name="DownButton" Content="▼ Ниже" Click="Down_Click" Style="{StaticResource SecondaryButton}"
+                  Margin="6,0,0,0" ToolTip="Alt+↓"/>
+        </StackPanel>
+        <TextBlock x:Name="ColumnsText" VerticalAlignment="Center"/>
+      </DockPanel>
+      <TextBlock DockPanel.Dock="Bottom" Margin="0,6,0,0" TextWrapping="Wrap"
+                 Foreground="{DynamicResource FgMutedBrush}"
+                 Text="Порядок колонок меняется кнопками или перетаскиванием; пробел ставит и снимает отметку."/>
+      <ListBox x:Name="ColumnList" AllowDrop="True"
+               HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               SelectionChanged="ColumnList_SelectionChanged"
+               PreviewKeyDown="ColumnList_PreviewKeyDown"
+               PreviewMouseLeftButtonDown="ColumnList_MouseDown"
+               PreviewMouseMove="ColumnList_MouseMove"
+               DragOver="ColumnList_DragOver"
+               Drop="ColumnList_Drop">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <DockPanel Background="Transparent">
+              <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Include}" VerticalAlignment="Center"
+                        Margin="0,0,6,0"/>
+              <!-- TextBlock, а не подпись флажка: «_» в имени колонки не должен стать горячей клавишей. -->
+              <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+  </DockPanel>
+</Window>

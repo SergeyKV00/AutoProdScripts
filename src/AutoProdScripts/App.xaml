@@ -604,8 +604,83 @@
       </Setter>
     </Style>
 
+    <!-- Рамка фокуса показывается только при переходе клавиатурой, после щелчка мышью её нет. -->
+    <Style x:Key="CheckBoxFocusVisual">
+      <Setter Property="Control.Template">
+        <Setter.Value>
+          <ControlTemplate>
+            <Rectangle Margin="-3,-1" RadiusX="4" RadiusY="4" StrokeThickness="1"
+                       Stroke="{DynamicResource AccentHoverBrush}" SnapsToDevicePixels="True"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style TargetType="CheckBox">
       <Setter Property="Foreground" Value="{DynamicResource FgBrush}"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource CheckBoxFocusVisual}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <!-- Прозрачный фон: щёлкается и промежуток между квадратом и подписью. -->
+            <Grid Background="Transparent">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Border x:Name="Box" Width="16" Height="16" CornerRadius="4" BorderThickness="1.5"
+                      VerticalAlignment="Center" SnapsToDevicePixels="True"
+                      Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource FgMutedBrush}">
+                <Grid>
+                  <Path x:Name="Mark" Data="M 0,4 L 3.5,7.5 L 10,0.5" StrokeThickness="2" Visibility="Collapsed"
+                        Stroke="{DynamicResource OnAccentBrush}" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  <!-- Третье состояние (IsChecked = null). -->
+                  <Rectangle x:Name="Dash" Width="8" Height="2" RadiusX="1" RadiusY="1" Visibility="Collapsed"
+                             Fill="{DynamicResource OnAccentBrush}"/>
+                </Grid>
+              </Border>
+              <ContentPresenter x:Name="Caption" Grid.Column="1" Margin="7,0,0,0" RecognizesAccessKey="True"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="HasContent" Value="False">
+                <Setter TargetName="Caption" Property="Margin" Value="0"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="{x:Null}">
+                <Setter TargetName="Dash" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+              </Trigger>
+              <!-- Отмеченный под курсором тоже откликается. -->
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsChecked" Value="True"/>
+                  <Condition Property="IsMouseOver" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}"/>
+              </MultiTrigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Box" Property="Opacity" Value="0.7"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.5"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
 
     <Style TargetType="DataGrid">
