@@ -715,6 +715,27 @@ public partial class ChainView : UserControl
 
     private async void Run_Click(object sender, RoutedEventArgs e) => await RunAsync();
 
+    private void Preview_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshParameters();
+        var disabled = DisabledParameters();
+        var plan = Plan(disabled);
+        if (!plan.IsValid)
+        {
+            MessageBox.Show(OwnerWindow!, string.Join(Environment.NewLine, plan.Problems),
+                "Итоговый скрипт", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var text = string.Join(Environment.NewLine + Environment.NewLine, plan.Steps.Select((step, i) =>
+            // Название — в одну строку, чтобы не выйти из комментария.
+            $"-- ===== Шаг {i + 1}: {step.Script.Name.ReplaceLineEndings(" ")} ====={Environment.NewLine}"
+            + step.Preview.TrimEnd()));
+        var hasParts = plan.Steps.Any(s => ConditionalFragments.Find(s.Preview).Parts.Count > 0);
+        var note = SqlPreviewWindow.Describe(disabled.ToList(), hasParts || disabled.Count > 0);
+        new SqlPreviewWindow(text, note) { Owner = OwnerWindow }.ShowDialog();
+    }
+
     public async Task RunAsync()
     {
         if (IsBusy)

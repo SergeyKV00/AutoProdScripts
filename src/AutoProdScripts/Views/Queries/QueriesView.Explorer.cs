@@ -441,6 +441,13 @@ public partial class QueriesView
         var menu = new ContextMenu();
         menu.Items.Add(new MenuItem { Header = "Вырезать", Command = ApplicationCommands.Cut });
         menu.Items.Add(new MenuItem { Header = "Копировать", Command = ApplicationCommands.Copy });
+        var clean = new MenuItem
+        {
+            Header = "Копировать без --?",
+            ToolTip = "Итоговый скрипт (или выделенное): без выключенных частей и пометок, со значениями параметров"
+        };
+        clean.Click += (_, _) => CopyWithoutMarkers();
+        menu.Items.Add(clean);
         menu.Items.Add(new MenuItem { Header = "Вставить", Command = ApplicationCommands.Paste });
         menu.Items.Add(new Separator());
         foreach (var item in SqlEditorCommands.MenuItems(Editor))

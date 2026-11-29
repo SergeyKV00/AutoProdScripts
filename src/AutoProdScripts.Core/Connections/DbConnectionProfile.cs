@@ -40,6 +40,12 @@ public sealed class DbConnectionProfile
     public bool Encrypt { get; set; }
     public bool TrustServerCertificate { get; set; }
     public bool ReadOnlyIntent { get; set; }
+
+    /// <summary>
+    /// Разрешено изменять данные. Действует только вместе с общим режимом редактирования
+    /// (<see cref="DataEditingPolicy"/>).
+    /// </summary>
+    public bool AllowDataChanges { get; set; }
     public int ConnectTimeoutSeconds { get; set; } = 15;
     public int CommandTimeoutSeconds { get; set; } = 60;
 

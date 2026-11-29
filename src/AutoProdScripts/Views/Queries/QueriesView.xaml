@@ -167,6 +167,12 @@
               <Button x:Name="CancelButton" Content="■ Отмена" Click="Cancel_Click" Visibility="Collapsed"
                       Style="{StaticResource StopButton}" ToolTip="Остановить запрос"/>
             </Grid>
+            <!-- Виден, только когда через подключение вкладки можно изменять данные. -->
+            <Border x:Name="DataEditingBadge" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0"
+                    BorderThickness="2" CornerRadius="4" Padding="8,2" BorderBrush="{DynamicResource DangerBrush}"
+                    ToolTip="Запросы этой вкладки могут изменять данные. Перед изменением будет запрос подтверждения.">
+              <TextBlock Text="РЕЖИМ РЕДАКТИРОВАНИЯ" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
+            </Border>
             <TextBlock Text="Лимит строк" VerticalAlignment="Center" Margin="16,0,6,0"
                        Foreground="{DynamicResource FgMutedBrush}"/>
             <TextBox x:Name="MaxRowsBox" Width="70" Text="10000" VerticalAlignment="Center"/>
@@ -206,13 +212,50 @@
               <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBrush}" Padding="8,4">
                 <TextBlock x:Name="CheckText" TextWrapping="Wrap" MaxHeight="60"/>
               </Border>
-              <avalonEdit:TextEditor x:Name="Editor"
-                                     FontFamily="Consolas" FontSize="13"
-                                     ShowLineNumbers="True" WordWrap="False"
-                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                     Background="{DynamicResource GlassBgBrush}"
-                                     Foreground="{DynamicResource FgBrush}"
-                                     LineNumbersForeground="{DynamicResource LineNumbersBrush}"/>
+              <!-- Редактор и рядом, по кнопке в «Параметрах», итоговый скрипт (QueriesView.Preview). -->
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition x:Name="EditorColumn" Width="*" MinWidth="160"/>
+                  <ColumnDefinition x:Name="PreviewSplitterColumn" Width="0"/>
+                  <ColumnDefinition x:Name="PreviewColumn" Width="0"/>
+                </Grid.ColumnDefinitions>
+                <avalonEdit:TextEditor x:Name="Editor"
+                                       FontFamily="Consolas" FontSize="13"
+                                       ShowLineNumbers="True" WordWrap="False"
+                                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                       Background="{DynamicResource GlassBgBrush}"
+                                       Foreground="{DynamicResource FgBrush}"
+                                       LineNumbersForeground="{DynamicResource LineNumbersBrush}"/>
+                <GridSplitter x:Name="PreviewSplitter" Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
+                              ResizeDirection="Columns" Visibility="Collapsed" Background="{DynamicResource BorderBrush}"/>
+                <DockPanel x:Name="PreviewPane" Grid.Column="2" Visibility="Collapsed">
+                  <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" Padding="8,4"
+                          BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+                    <StackPanel>
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="✕" Click="TogglePreview_Click" Margin="0" Padding="6,1"
+                                Style="{StaticResource ToolbarButton}" ToolTip="Скрыть итоговый скрипт"/>
+                        <TextBlock Text="ИТОГОВЫЙ СКРИПТ" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FgBrush}"/>
+                      </DockPanel>
+                      <WrapPanel>
+                        <Button Content="Копировать" Click="CopyPreview_Click" Margin="0,2,4,2" Padding="6,1"
+                                Style="{StaticResource SecondaryButton}"/>
+                        <Button Content="Копировать без --?" Click="CopyPreviewClean_Click" Margin="0,2,0,2" Padding="6,1"
+                                Style="{StaticResource SecondaryButton}" ToolTip="Тот же текст без пометок условных частей"/>
+                      </WrapPanel>
+                      <TextBlock x:Name="PreviewNote" TextWrapping="Wrap" MaxHeight="48"/>
+                    </StackPanel>
+                  </Border>
+                  <avalonEdit:TextEditor x:Name="PreviewEditor" IsReadOnly="True"
+                                         FontFamily="Consolas" FontSize="13"
+                                         ShowLineNumbers="True" WordWrap="False"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                         Background="{DynamicResource PanelAltBrush}"
+                                         Foreground="{DynamicResource FgBrush}"
+                                         LineNumbersForeground="{DynamicResource LineNumbersBrush}"/>
+                </DockPanel>
+              </Grid>
             </DockPanel>
 
             <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
@@ -227,6 +270,9 @@
               </DockPanel>
               <TextBlock DockPanel.Dock="Bottom" Text="Enter или F5 — выполнить" Margin="8,4"
                          Foreground="{DynamicResource FgMutedBrush}"/>
+              <Button x:Name="PreviewButton" DockPanel.Dock="Bottom" Content="Показать итоговый скрипт"
+                      Click="TogglePreview_Click" Margin="8,4,8,0" Style="{StaticResource SecondaryButton}"
+                      ToolTip="Скрипт с подставленными значениями и без выключенных условных частей"/>
               <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="8,0,8,8">
                   <TextBlock x:Name="NoParametersText" TextWrapping="Wrap" Foreground="{DynamicResource FgMutedBrush}"

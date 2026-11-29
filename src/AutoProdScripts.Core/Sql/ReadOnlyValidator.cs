@@ -10,21 +10,41 @@ public sealed record SqlViolation(int Line, string Message)
 /// <summary>Один пакет (часть скрипта между GO) и переменные, которые он берёт извне.</summary>
 public sealed record ScriptBatch(string Text, int StartLine, IReadOnlyList<string> Parameters);
 
+/// <summary>Что разрешено скрипту.</summary>
+public enum SqlAccess
+{
+    ReadOnly,
+
+    /// <summary>Режим редактирования: ещё INSERT, UPDATE, DELETE и MERGE по обычным таблицам.</summary>
+    DataChanges
+}
+
+/// <summary>Инструкция, которая изменит данные в базе (временные таблицы и табличные переменные не в счёт).</summary>
+/// <param name="Table">Таблица, как она названа в скрипте; псевдоним раскрыт.</param>
+/// <param name="Database">База из имени таблицы или из USE выше; null — база подключения.</param>
+/// <param name="Warning">Чем инструкция особенно опасна; null — ничем.</param>
+public sealed record DataChange(int Line, string Operation, string Table, string? Database, string? Warning);
+
 public sealed record SqlAnalysis(IReadOnlyList<SqlViolation> Violations, IReadOnlyList<ScriptBatch> Batches)
 {
     public bool IsAllowed => Violations.Count == 0;
+
+    /// <summary>Заполняется только для <see cref="SqlAccess.DataChanges"/>.</summary>
+    public IReadOnlyList<DataChange> Changes { get; init; } = [];
+
+    public bool ModifiesData => Changes.Count > 0;
 
     public IReadOnlyList<string> Parameters =>
         Batches.SelectMany(b => b.Parameters).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 }
 
 /// <summary>
-/// Проверка «только чтение» по синтаксическому дереву. Разрешено только явно перечисленное:
-/// всё незнакомое отклоняется.
+/// Проверка по синтаксическому дереву: «только чтение» или режим редактирования данных.
+/// Разрешено только явно перечисленное: всё незнакомое отклоняется.
 /// </summary>
 public static class ReadOnlyValidator
 {
-    public static SqlAnalysis Analyze(string sql)
+    public static SqlAnalysis Analyze(string sql, SqlAccess access = SqlAccess.ReadOnly)
     {
         var parser = new TSql170Parser(initialQuotedIdentifiers: true);
         var fragment = parser.Parse(new StringReader(sql), out var errors);
@@ -40,14 +60,20 @@ public static class ReadOnlyValidator
 
         var violations = new List<SqlViolation>();
         var batches = new List<ScriptBatch>();
+        var changes = new List<DataChange>();
+        // База последнего USE выше — для списка изменений.
+        string? database = null;
 
         foreach (var batch in ((TSqlScript)fragment).Batches)
         {
-            var guard = new GuardVisitor(violations);
-            batch.Accept(guard);
-
             var variables = new VariableCollector();
             batch.Accept(variables);
+
+            var guard = new GuardVisitor(violations, access, database);
+            batch.Accept(guard);
+            changes.AddRange(guard.Changes);
+
+            database = guard.Database;
 
             var text = sql.Substring(batch.StartOffset, batch.FragmentLength);
             batches.Add(new ScriptBatch(text, batch.StartLine, variables.External()));
@@ -56,7 +82,20 @@ public static class ReadOnlyValidator
         if (batches.Count == 0)
             violations.Add(new SqlViolation(1, "скрипт пуст"));
 
-        return new SqlAnalysis(violations.Distinct().OrderBy(v => v.Line).ToList(), batches);
+        if (changes.Count > 0 && DataEditingRules.Conflict(sql, 0, sql.Length) is { } conflict)
+            violations.Add(new SqlViolation(changes.Min(c => c.Line), conflict));
+
+        return new SqlAnalysis(violations.Distinct().OrderBy(v => v.Line).ToList(), batches)
+        {
+            Changes = changes.OrderBy(c => c.Line).ToList()
+        };
+    }
+
+    private sealed class LinkedServerFinder : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void Visit(SchemaObjectName node) => Found |= node.ServerIdentifier is not null;
     }
 
     private sealed class VariableCollector : TSqlFragmentVisitor
@@ -89,8 +128,14 @@ public static class ReadOnlyValidator
         }
     }
 
-    private sealed class GuardVisitor(List<SqlViolation> violations) : TSqlFragmentVisitor
+    private sealed class GuardVisitor(List<SqlViolation> violations, SqlAccess access, string? database)
+        : TSqlFragmentVisitor
     {
+        public List<DataChange> Changes { get; } = new();
+
+        /// <summary>База последнего USE: из этого пакета или из предыдущих.</summary>
+        public string? Database { get; private set; } = database;
+
         private void Deny(TSqlFragment node, string message) => violations.Add(new SqlViolation(node.StartLine, message));
 
         // Вызывается для каждой инструкции, включая вложенные в IF/WHILE/TRY.
@@ -104,16 +149,24 @@ public static class ReadOnlyValidator
                     break;
 
                 case InsertStatement insert:
-                    CheckTarget(node, insert.InsertSpecification, null, insert.WithCtesAndXmlNamespaces);
+                    CheckTarget(node, insert.InsertSpecification, null, insert.WithCtesAndXmlNamespaces, "INSERT", null);
                     break;
                 case UpdateStatement update:
-                    CheckTarget(node, update.UpdateSpecification, update.UpdateSpecification.FromClause, update.WithCtesAndXmlNamespaces);
+                    CheckTarget(node, update.UpdateSpecification, update.UpdateSpecification.FromClause,
+                        update.WithCtesAndXmlNamespaces, "UPDATE",
+                        update.UpdateSpecification.WhereClause is null ? "без WHERE" : null);
                     break;
                 case DeleteStatement delete:
-                    CheckTarget(node, delete.DeleteSpecification, delete.DeleteSpecification.FromClause, delete.WithCtesAndXmlNamespaces);
+                    CheckTarget(node, delete.DeleteSpecification, delete.DeleteSpecification.FromClause,
+                        delete.WithCtesAndXmlNamespaces, "DELETE",
+                        delete.DeleteSpecification.WhereClause is null ? "без WHERE" : null);
                     break;
                 case MergeStatement merge:
-                    CheckTarget(node, merge.MergeSpecification, null, merge.WithCtesAndXmlNamespaces);
+                    CheckTarget(node, merge.MergeSpecification, null, merge.WithCtesAndXmlNamespaces, "MERGE",
+                        merge.MergeSpecification.ActionClauses.Any(a =>
+                            a.Condition == MergeCondition.NotMatchedBySource && a.SearchCondition is null)
+                            ? "затрагивает все строки, которых нет в источнике"
+                            : null);
                     break;
 
                 case CreateTableStatement create:
@@ -152,9 +205,17 @@ public static class ReadOnlyValidator
                         Deny(node, "RAISERROR WITH LOG пишет в журнал сервера и запрещён");
                     break;
 
+                case PredicateSetStatement predicate:
+                    // С XACT_ABORT ON ошибка не даст зафиксировать половину изменений.
+                    if (access == SqlAccess.DataChanges && !predicate.IsOn && predicate.Options.HasFlag(SetOptions.XactAbort))
+                        Deny(node, "SET XACT_ABORT OFF в режиме редактирования запрещён");
+                    break;
+                case UseStatement use:
+                    Database = use.DatabaseName.Value;
+                    break;
+
                 case DeclareVariableStatement:
                 case DeclareTableVariableStatement:
-                case PredicateSetStatement:
                 case SetRowCountStatement:
                 case SetCommandStatement:
                 case SetStatisticsStatement:
@@ -169,7 +230,6 @@ public static class ReadOnlyValidator
                 case ThrowStatement:
                 case GoToStatement:
                 case LabelStatement:
-                case UseStatement:
                     break;
 
                 case BeginEndBlockStatement block when block is not BeginEndAtomicBlockStatement:
@@ -187,7 +247,8 @@ public static class ReadOnlyValidator
                     break;
 
                 default:
-                    Deny(node, $"инструкция {Describe(node)} не разрешена в режиме «только чтение»");
+                    Deny(node, $"инструкция {Describe(node)} не разрешена"
+                               + (access == SqlAccess.ReadOnly ? " в режиме «только чтение»" : " даже в режиме редактирования"));
                     break;
             }
         }
@@ -230,13 +291,66 @@ public static class ReadOnlyValidator
             TSqlStatement statement,
             DataModificationSpecification specification,
             FromClause? from,
-            WithCtesAndXmlNamespaces? with)
+            WithCtesAndXmlNamespaces? with,
+            string operation,
+            string? warning)
         {
-            if (specification.OutputIntoClause is { } output && !IsLocalTarget(output.IntoTable, null, null))
-                Deny(statement, "OUTPUT INTO разрешён только во временную таблицу или табличную переменную");
+            var into = specification.OutputIntoClause?.IntoTable;
+            var writesInto = into is not null && !IsLocalTarget(into, null, null);
+            var writesTarget = !IsLocalTarget(specification.Target, from, with);
+            if (access == SqlAccess.ReadOnly)
+            {
+                if (writesInto)
+                    Deny(statement, "OUTPUT INTO разрешён только во временную таблицу или табличную переменную");
+                if (writesTarget)
+                    Deny(statement, "изменять данные можно только во временных таблицах #… и табличных переменных");
+                return;
+            }
 
-            if (!IsLocalTarget(specification.Target, from, with))
-                Deny(statement, "изменять данные можно только во временных таблицах #… и табличных переменных");
+            if (!writesInto && !writesTarget)
+                return;
+
+            // Любое имя из четырёх частей в изменяющей инструкции: цель может прятаться за псевдонимом или CTE.
+            var linked = new LinkedServerFinder();
+            statement.Accept(linked);
+            if (linked.Found)
+            {
+                Deny(statement, "изменение данных с участием связанного сервера (linked server) запрещено");
+                return;
+            }
+
+            if (writesTarget)
+                AddChange(statement, operation, specification.Target, from, warning);
+            if (writesInto)
+                AddChange(statement, "OUTPUT INTO", into!, null, null);
+        }
+
+        private void AddChange(
+            TSqlStatement statement, string operation, TableReference target, FromClause? from, string? warning)
+        {
+            if (target is not (NamedTableReference or VariableTableReference))
+            {
+                Deny(statement, "такую цель изменения данных приложение не поддерживает");
+                return;
+            }
+
+            var name = (target as NamedTableReference)?.SchemaObject;
+            var exposed = name is { Identifiers.Count: 1 }
+                ? name.BaseIdentifier.Value
+                : (target as VariableTableReference)?.Variable.Name;
+            if (exposed is not null && from is not null)
+            {
+                var references = new AliasCollector();
+                from.Accept(references);
+                name = references.Items
+                    .OfType<NamedTableReference>()
+                    .FirstOrDefault(r => string.Equals(r.Alias?.Value, exposed, StringComparison.OrdinalIgnoreCase))
+                    ?.SchemaObject ?? name;
+            }
+
+            var table = name is null ? exposed ?? "?" : string.Join('.', name.Identifiers.Select(i => i.Value));
+            Changes.Add(new DataChange(
+                statement.StartLine, operation, table, name?.DatabaseIdentifier?.Value ?? Database, warning));
         }
 
         private static bool IsLocalTarget(TableReference? target, FromClause? from, WithCtesAndXmlNamespaces? with)

@@ -16,6 +16,12 @@ public sealed class QueryRequest
     public int MaxRows { get; init; } = 10_000;
     public int CommandTimeoutSeconds { get; init; } = 60;
 
+    /// <summary>
+    /// Режим редактирования: разрешить изменение данных и зафиксировать его, если весь скрипт прошёл без ошибок.
+    /// Ставить только после подтверждения пользователя.
+    /// </summary>
+    public bool AllowDataChanges { get; init; }
+
     /// <summary>Временные таблицы, которые нужно создать и заполнить перед скриптом.</summary>
     public IReadOnlyList<InputTable> InputTables { get; init; } = [];
 }
@@ -37,6 +43,18 @@ public sealed record QueryResultSet(
     IReadOnlyList<SqlColumnType?>? Types = null,
     IReadOnlyList<string>? RowGroups = null);
 
+/// <summary>Что стало с изменениями скрипта.</summary>
+public enum ChangeOutcome
+{
+    /// <summary>Скрипт данные не менял (или до транзакции не дошло).</summary>
+    None,
+    Committed,
+    RolledBack,
+
+    /// <summary>Сбой во время COMMIT: зафиксировано или нет, по ответу сервера неизвестно.</summary>
+    Unknown
+}
+
 public sealed record QueryResult(
     IReadOnlyList<QueryResultSet> ResultSets,
     IReadOnlyList<string> Messages,
@@ -44,17 +62,23 @@ public sealed record QueryResult(
     TimeSpan Elapsed)
 {
     public bool Success => Error is null;
+
+    public ChangeOutcome Outcome { get; init; }
+
+    /// <summary>Строк затронуто по данным сервера; null — неизвестно (например SET NOCOUNT ON).</summary>
+    public int? AffectedRows { get; init; }
 }
 
 public sealed class ReadOnlyViolationException(IReadOnlyList<SqlViolation> violations)
-    : Exception("Скрипт не прошёл проверку «только чтение».")
+    : Exception("Скрипт не прошёл проверку перед выполнением.")
 {
     public IReadOnlyList<SqlViolation> Violations { get; } = violations;
 }
 
 /// <summary>
-/// Выполняет скрипт в транзакции, которая всегда откатывается. Проверку «только чтение»
-/// делает сам, чтобы её нельзя было обойти со стороны вызывающего кода.
+/// Выполняет скрипт в транзакции. Она откатывается всегда, кроме одного случая: разрешено изменение данных
+/// (<see cref="QueryRequest.AllowDataChanges"/>), скрипт их меняет и выполнился целиком без ошибок.
+/// Проверку скрипта делает сам, чтобы её нельзя было обойти со стороны вызывающего кода.
 /// </summary>
 public static partial class QueryRunner
 {
@@ -64,7 +88,8 @@ public static partial class QueryRunner
     public static bool IsValidTableName(string name) => TableNamePattern().IsMatch(name);
     public static async Task<QueryResult> RunAsync(QueryRequest request, CancellationToken cancellationToken)
     {
-        var analysis = ReadOnlyValidator.Analyze(request.Sql);
+        var analysis = ReadOnlyValidator.Analyze(
+            request.Sql, request.AllowDataChanges ? SqlAccess.DataChanges : SqlAccess.ReadOnly);
         if (!analysis.IsAllowed)
             throw new ReadOnlyViolationException(analysis.Violations);
 
@@ -86,7 +111,17 @@ public static partial class QueryRunner
         var watch = Stopwatch.StartNew();
 
         // Пул выключен: временные таблицы и настройки сессии не должны переживать запуск.
-        var connectionString = new SqlConnectionStringBuilder(request.ConnectionString) { Pooling = false }.ConnectionString;
+        var builder = new SqlConnectionStringBuilder(request.ConnectionString) { Pooling = false };
+        var writes = analysis.ModifiesData;
+        if (writes && builder.ApplicationIntent == ApplicationIntent.ReadOnly)
+        {
+            throw new InvalidOperationException(
+                "Подключение читает с реплики (ApplicationIntent=ReadOnly) — изменять данные через него нельзя.");
+        }
+
+        var connectionString = builder.ConnectionString;
+        var outcome = ChangeOutcome.None;
+        int? affected = null;
 
         // В журнал — только служебные шаги: ни текста запроса, ни значений, ни сообщений сервера о нём.
         var log = ActivityLog.Shared;
@@ -99,9 +134,19 @@ public static partial class QueryRunner
             await connection.OpenAsync(cancellationToken);
             log.SystemQuery($"Соединение открыто ({target}), {ActivityLog.Duration(watch)}");
 
+            if (writes)
+            {
+                // Ошибка выполнения делает транзакцию незафиксируемой, даже перехваченная TRY/CATCH.
+                await using var abort = new SqlCommand("SET XACT_ABORT ON", connection);
+                await abort.ExecuteNonQueryAsync(cancellationToken);
+                log.SystemQuery($"Режим редактирования ({target})", "SET XACT_ABORT ON");
+            }
+
             await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
                 IsolationLevel.ReadCommitted, cancellationToken);
             log.SystemQuery($"Транзакция начата ({target})", "BEGIN TRANSACTION -- READ COMMITTED");
+            if (writes)
+                outcome = ChangeOutcome.RolledBack;
             try
             {
                 foreach (var table in request.InputTables)
@@ -112,24 +157,63 @@ public static partial class QueryRunner
                 {
                     var batchWatch = Stopwatch.StartNew();
                     var before = resultSets.Count;
-                    var truncated = await RunBatchAsync(
-                        connection, transaction, batch, values, request, resultSets, cancellationToken);
+                    var (truncated, count) = await RunBatchAsync(
+                        connection, transaction, batch, values, request, writes, resultSets, cancellationToken);
+                    if (count >= 0)
+                        affected = (affected ?? 0) + count;
                     log.SystemQuery($"Пакет {++number} из {analysis.Batches.Count} ({target}): наборов {resultSets.Count - before}, "
                                     + $"строк {resultSets.Skip(before).Sum(s => s.Rows.Count)}, {ActivityLog.Duration(batchWatch)}");
-                    if (truncated)
+                    // При изменении данных скрипт выполняется до конца: иначе зафиксировалась бы его часть.
+                    if (truncated && writes)
+                    {
+                        messages.Add($"Показаны первые {request.MaxRows} строк набора; скрипт выполнен дальше.");
+                    }
+                    else if (truncated)
                     {
                         messages.Add($"Достигнут лимит {request.MaxRows} строк: выполнение остановлено, остальные результаты не получены.");
                         break;
                     }
                 }
+
+                if (writes)
+                {
+                    // Сюда доходим, только если все пакеты выполнились; отмена до COMMIT ещё действует.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!await CanCommitAsync(connection, transaction, cancellationToken))
+                    {
+                        error = "Сервер не позволяет зафиксировать транзакцию после ошибки в скрипте.";
+                    }
+                    else
+                    {
+                        try
+                        {
+                            // Без токена: прерванный COMMIT оставил бы неизвестность.
+                            await transaction.CommitAsync(CancellationToken.None);
+                            outcome = ChangeOutcome.Committed;
+                            log.SystemQuery($"Транзакция зафиксирована ({target}), затронуто строк: "
+                                            + (affected?.ToString() ?? "неизвестно"), "COMMIT TRANSACTION");
+                        }
+                        catch (Exception ex) when (ex is SqlException or InvalidOperationException or IOException)
+                        {
+                            outcome = ChangeOutcome.Unknown;
+                            error = "Сбой во время COMMIT: неизвестно, зафиксированы ли изменения. Проверьте данные на сервере.";
+                            log.SystemQuery($"Сбой во время COMMIT ({target})", level: ActivityLevel.Error);
+                        }
+                    }
+                }
             }
             finally
             {
-                await RollbackAsync(transaction);
-                log.SystemQuery($"Транзакция откатана ({target})", "ROLLBACK TRANSACTION");
+                if (outcome is not (ChangeOutcome.Committed or ChangeOutcome.Unknown))
+                {
+                    await RollbackAsync(transaction);
+                    log.SystemQuery($"Транзакция откатана ({target})", "ROLLBACK TRANSACTION");
+                }
             }
         }
-        catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is SqlException or InvalidOperationException)
+        catch (Exception ex) when (cancellationToken.IsCancellationRequested
+                                   && outcome is not (ChangeOutcome.Committed or ChangeOutcome.Unknown)
+                                   && ex is SqlException or InvalidOperationException)
         {
             log.SystemQuery($"Выполнение отменено ({target})", level: ActivityLevel.Warning);
             throw new OperationCanceledException(cancellationToken);
@@ -143,7 +227,18 @@ public static partial class QueryRunner
             log.SystemQuery($"Ошибка SQL {ex.Number} ({target}), строка {ex.LineNumber}", level: ActivityLevel.Error);
         }
 
-        return new QueryResult(resultSets, messages, error, watch.Elapsed);
+        return new QueryResult(resultSets, messages, error, watch.Elapsed)
+        {
+            Outcome = outcome,
+            AffectedRows = writes ? affected : null
+        };
+    }
+
+    private static async Task<bool> CanCommitAsync(
+        SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT CAST(XACT_STATE() AS int)", connection, transaction);
+        return await command.ExecuteScalarAsync(cancellationToken) is 1;
     }
 
     private static void CheckInputTable(InputTable table)
@@ -198,12 +293,14 @@ public static partial class QueryRunner
         ActivityLog.Shared.SystemQuery($"Временная таблица {table.Name}: колонок {table.Columns.Count}, передано строк {table.Rows.Count}");
     }
 
-    private static async Task<bool> RunBatchAsync(
+    /// <returns>Обрезан ли набор по лимиту строк и сколько строк изменил пакет (-1 — неизвестно).</returns>
+    private static async Task<(bool Truncated, int Affected)> RunBatchAsync(
         SqlConnection connection,
         SqlTransaction transaction,
         ScriptBatch batch,
         IReadOnlyDictionary<string, SqlParameterValue> values,
         QueryRequest request,
+        bool readToEnd,
         List<QueryResultSet> resultSets,
         CancellationToken cancellationToken)
     {
@@ -217,6 +314,7 @@ public static partial class QueryRunner
             command.Parameters.Add(values[name].ToSqlParameter());
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var anyTruncated = false;
         do
         {
             if (reader.FieldCount == 0)
@@ -234,22 +332,26 @@ public static partial class QueryRunner
                 if (rows.Count >= request.MaxRows)
                 {
                     truncated = true;
-                    break;
+                    if (!readToEnd)
+                        break;
+                    // Дочитываем и отбрасываем: ошибки сервера могут прийти после строк.
+                    continue;
                 }
 
                 rows.Add(ReadRow(reader));
             }
 
             resultSets.Add(new QueryResultSet(columns, rows, truncated, types));
-            if (truncated)
+            anyTruncated |= truncated;
+            if (truncated && !readToEnd)
             {
                 // Без отмены закрытие reader дочитало бы всю выборку с сервера.
                 command.Cancel();
-                return true;
+                return (true, -1);
             }
         } while (await reader.NextResultAsync(cancellationToken));
 
-        return false;
+        return (anyTruncated, reader.RecordsAffected);
     }
 
     private static object?[] ReadRow(SqlDataReader reader)

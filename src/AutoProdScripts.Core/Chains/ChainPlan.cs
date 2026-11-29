@@ -9,11 +9,13 @@ namespace AutoProdScripts.Core.Chains;
 /// <param name="FromStep">Номер шага-источника с нуля; null — общий параметр.</param>
 public sealed record StepInput(string Parameter, int? FromStep, string Source);
 
+/// <param name="Preview">Текст шага для показа: без частей выключенных параметров и без пустых строк на их месте.</param>
 public sealed record PlannedStep(
     ChainStep Step,
     LibraryScript Script,
     IReadOnlyList<StepInput> Inputs,
-    IReadOnlyList<int> TableSources);
+    IReadOnlyList<int> TableSources,
+    string Preview);
 
 /// <summary>
 /// Разбор цепочки до обращения к серверам: всё, что можно проверить заранее, проверяется здесь.
@@ -104,6 +106,7 @@ public sealed record ChainPlan(
 
             var off = stepOptional.Where(n => disabledNames.Contains(commonNames[n])).ToList();
             var run = analysis;
+            var preview = layout.Preview(script.Sql, off);
             if (off.Count > 0)
             {
                 script.Sql = layout.Apply(script.Sql, off);
@@ -162,7 +165,7 @@ public sealed record ChainPlan(
                     problems.Add($"{title}: имя {output} уже занято другим шагом.");
             }
 
-            steps.Add(new PlannedStep(step, script, inputs, tables));
+            steps.Add(new PlannedStep(step, script, inputs, tables, preview));
         }
 
         var optionalNames = common.Where(p => optional.GetValueOrDefault(p.Name)).Select(p => p.Name)

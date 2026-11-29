@@ -66,6 +66,7 @@ public partial class SettingsWindow : Window
                 AddCustomTemplateRow(part.Name.Trim(), part.Value);
         }
         AutoCompleteBox.IsChecked = s.AutoCompletePullRequest;
+        DataEditingBox.IsChecked = s.SqlDataEditingEnabled;
         LoadLinkTemplates(s.LinkTemplates);
         UpdateAutoReviewersLabel();
         RefreshTokenMenu();
@@ -390,6 +391,7 @@ public partial class SettingsWindow : Window
             LastBaseBranch = string.IsNullOrWhiteSpace(BaseBranchBox.Text) ? "master" : BaseBranchBox.Text.Trim(),
             RemoteName = "origin",
             IsConfigured = true,
+            SqlDataEditingEnabled = DataEditingBox.IsChecked == true,
             Theme = App.Settings.Current.Theme,
             AuthMode = authMode,
             SavedReviewers = (App.Settings.Current.SavedReviewers ?? new List<SavedReviewer>())
@@ -416,6 +418,20 @@ public partial class SettingsWindow : Window
         ResultPat = string.IsNullOrWhiteSpace(PatBox.Password) ? null : PatBox.Password;
         DialogResult = true;
         Close();
+    }
+
+    // Click, а не Checked: при загрузке сохранённой настройки не спрашиваем.
+    private void DataEditing_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataEditingBox.IsChecked != true)
+            return;
+
+        var answer = MessageBox.Show(this,
+            "Запросы смогут изменять данные в базах, где это разрешено подключению. Зафиксированные изменения приложение отменить не может."
+            + Environment.NewLine + Environment.NewLine + "Включить режим редактирования?",
+            "Настройки SQL", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes)
+            DataEditingBox.IsChecked = false;
     }
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e) =>

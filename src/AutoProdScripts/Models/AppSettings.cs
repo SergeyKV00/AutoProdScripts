@@ -9,6 +9,9 @@ public sealed class AppSettings
     public string LastBaseBranch { get; set; } = "master";
     public string RemoteName { get; set; } = "origin";
     public bool IsConfigured { get; set; }
+
+    /// <summary>Режим редактирования SQL: разрешает изменять данные там, где это разрешено и подключению.</summary>
+    public bool SqlDataEditingEnabled { get; set; }
     public string Theme { get; set; } = "Dark";
     public AzureAuthMode AuthMode { get; set; } = AzureAuthMode.Pat;
     public List<SavedReviewer> SavedReviewers { get; set; } = new();

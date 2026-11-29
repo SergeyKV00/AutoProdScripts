@@ -91,6 +91,8 @@ public sealed class ConnectionStore
         var copy = source.Clone();
         copy.Id = Guid.NewGuid();
         copy.Name = MakeUniqueName(source.Name);
+        // Копию обычно направляют на другой сервер: разрешение на запись даётся заново.
+        copy.AllowDataChanges = false;
         Save(copy, LoadPassword(id));
         return copy;
     }

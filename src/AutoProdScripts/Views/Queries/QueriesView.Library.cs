@@ -170,6 +170,11 @@ public partial class QueriesView
     private ParameterRow CreateRow(QueryDocument doc, string name)
     {
         var row = new ParameterRow(name, UpdateHeader, async () => await RunAsync());
+        row.ValueChanged += () =>
+        {
+            if (_active == doc)
+                SchedulePreview();
+        };
         row.IncludedChanged += () =>
         {
             if (_active == doc)

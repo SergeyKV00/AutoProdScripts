@@ -240,6 +240,27 @@
           </StackPanel>
         </ScrollViewer>
       </TabItem>
+      <TabItem x:Name="SqlTab" Header="SQL">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel>
+            <TextBlock Text="Выполнение запросов" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"
+                       Foreground="{DynamicResource FgBrush}"/>
+            <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="12">
+              <StackPanel>
+                <CheckBox x:Name="DataEditingBox" Content="Режим редактирования" Click="DataEditing_Click"
+                          Foreground="{DynamicResource FgBrush}" FontWeight="SemiBold"/>
+                <TextBlock TextWrapping="Wrap" Margin="20,6,0,0" Foreground="{DynamicResource FgMutedBrush}"
+                           Text="Разрешает INSERT, UPDATE, DELETE и MERGE в обычных вкладках раздела «Запросы». Изменения фиксируются после подтверждения, если весь скрипт выполнился без ошибок. Параметры и условные части («--?») в таком запуске запрещены: объявляйте значения через DECLARE."/>
+                <TextBlock TextWrapping="Wrap" Margin="20,6,0,0" Foreground="{DynamicResource WarnBrush}"
+                           Text="Действует только для подключений с отметкой «Разрешить изменения данных» (вкладка «Подключения к базам»)."/>
+                <TextBlock TextWrapping="Wrap" Margin="20,6,0,0" Foreground="{DynamicResource FgMutedBrush}"
+                           Text="DDL, TRUNCATE, EXEC, управление транзакциями и запись на связанные серверы остаются запрещены. Цепочки и запуск по регионам — только чтение."/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
       <TabItem x:Name="DatabasesTab" Header="Подключения к базам">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,10" Foreground="{DynamicResource FgMutedBrush}"

@@ -142,6 +142,7 @@ public partial class DbExplorerPanel
         var copy = source.Clone();
         copy.Id = Guid.NewGuid();
         copy.Name = App.Connections.MakeUniqueName(source.Name);
+        copy.AllowDataChanges = false;
         var dialog = new ConnectionDialog(copy, isNew: true, copyPasswordFrom: id) { Owner = Owner };
         if (dialog.ShowDialog() == true && dialog.Result is { } saved)
             Select(ConnectionKey(saved.Id));

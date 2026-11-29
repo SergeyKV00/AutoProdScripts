@@ -27,6 +27,7 @@ public partial class QueriesView : UserControl
         Library.BeforeExport = ConfirmSaveActive;
         _checkTimer.Tick += (_, _) => CheckScript();
         InitializeSession();
+        InitializePreview();
         Editor.TextChanged += (_, _) =>
         {
             if (_switching || _active is null)
@@ -77,8 +78,8 @@ public partial class QueriesView : UserControl
     }
 
     private void ApplyHighlighting() =>
-        Editor.SyntaxHighlighting = SqlHighlightingLoader.GetDefinition()
-                                    ?? HighlightingManager.Instance.GetDefinition("TSQL");
+        Editor.SyntaxHighlighting = PreviewEditor.SyntaxHighlighting = SqlHighlightingLoader.GetDefinition()
+                                                                       ?? HighlightingManager.Instance.GetDefinition("TSQL");
 
     /// <summary>Результаты активной вкладки скрипта.</summary>
     private ResultsPanel Results => _active!.Results;
@@ -150,8 +151,27 @@ public partial class QueriesView : UserControl
             CheckScript();
     }
 
+    private static bool CanEditData(DbConnectionProfile? profile) =>
+        DataEditingPolicy.Allows(App.Settings.Current.SqlDataEditingEnabled, profile);
+
+    private static SqlAccess AccessFor(DbConnectionProfile? profile) =>
+        CanEditData(profile) ? SqlAccess.DataChanges : SqlAccess.ReadOnly;
+
+    /// <summary>После изменения настроек SQL.</summary>
+    public void RefreshDataEditing()
+    {
+        if (!_initialized)
+            return;
+        UpdateBadge();
+        CheckScript();
+    }
+
     private void UpdateBadge()
     {
+        // У запуска по регионам подключения вкладки нет — там всегда только чтение.
+        DataEditingBadge.Visibility = !IsRegional && CanEditData(SelectedConnection)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         RegionControls.Visibility = IsRegional ? Visibility.Visible : Visibility.Collapsed;
         if (IsRegional)
         {
@@ -181,6 +201,12 @@ public partial class QueriesView : UserControl
 
     private void CheckParameters()
     {
+        AnalyzeParameters();
+        UpdatePreview();
+    }
+
+    private void AnalyzeParameters()
+    {
         _checkTimer.Stop();
         if (_active is not { IsChain: false } doc)
             return;
@@ -206,14 +232,23 @@ public partial class QueriesView : UserControl
 
         // Проверяем то, что уйдёт на сервер: без частей выключенных параметров.
         var off = Disabled(doc, layout);
-        var run = off.Count == 0 ? analysis : ReadOnlyValidator.Analyze(layout.Apply(text, off));
-        if (run.IsAllowed)
+        var profile = IsRegional ? null : SelectedConnection;
+        var run = ReadOnlyValidator.Analyze(off.Count == 0 ? text : layout.Apply(text, off), AccessFor(profile));
+        // Выключенные части из проверяемого текста уже убраны — запрет смотрим по исходному.
+        if (run.IsAllowed && run.ModifiesData && DataEditingRules.Conflict(text, 0, text.Length) is { } conflict)
         {
-            if (SelectedConnection is { IsClusterLevel: true } && doc.Database.Length == 0 && DatabaseChoice.IsMissing(text))
+            SetCheck("✖ " + conflict, "DangerBrush");
+        }
+        else if (run.IsAllowed)
+        {
+            var notCounted = off.Count > 0 ? $" Не учитываются: {string.Join(", ", off)}." : string.Empty;
+            if (profile is { IsClusterLevel: true } && doc.Database.Length == 0 && DatabaseChoice.IsMissing(text))
                 SetCheck("⚠ " + ConnectionUi.ClusterWarning, "WarnBrush");
+            else if (run.ModifiesData)
+                SetCheck($"⚠ Скрипт изменит данные (инструкций: {run.Changes.Count}). Перед запуском будет подтверждение."
+                         + notCounted, "WarnBrush");
             else
-                SetCheck("✔ Проверка «только чтение» пройдена." + (off.Count > 0 ? $" Не учитываются: {string.Join(", ", off)}." : string.Empty),
-                    "SuccessBrush");
+                SetCheck("✔ Проверка «только чтение» пройдена." + notCounted, "SuccessBrush");
         }
         else
         {
@@ -293,6 +328,7 @@ public partial class QueriesView : UserControl
             return;
         }
 
+        var original = sql;
         // Условные части выключенных параметров вырезаем до проверки: проверяется ровно то, что уйдёт на сервер.
         var layout = ConditionalFragments.Find(sql);
         if (!layout.IsValid)
@@ -303,12 +339,23 @@ public partial class QueriesView : UserControl
         }
 
         sql = layout.Apply(sql, Disabled(doc, layout));
-        var analysis = ReadOnlyValidator.Analyze(sql);
+        var analysis = ReadOnlyValidator.Analyze(sql, AccessFor(profile));
         if (!analysis.IsAllowed)
         {
-            QueryLog.Action($"«{TitleOf(doc)}»: запуск отклонён проверкой «только чтение».");
-            results.ShowFailure("Скрипт не выполнен: он не прошёл проверку «только чтение»."
-                        + Environment.NewLine + string.Join(Environment.NewLine, analysis.Violations));
+            var check = CanEditData(profile) ? "проверку режима редактирования" : "проверку «только чтение»";
+            QueryLog.Action($"«{TitleOf(doc)}»: запуск отклонён проверкой скрипта.");
+            results.ShowFailure($"Скрипт не выполнен: он не прошёл {check}."
+                        + Environment.NewLine + string.Join(Environment.NewLine, analysis.Violations)
+                        + EditingHint(profile, sql));
+            return;
+        }
+
+        // По исходному тексту и месту выделения: условность не должна теряться вместе с выключенной частью.
+        if (analysis.ModifiesData
+            && DataEditingRules.Conflict(Editor.Text, selection ? Editor.SelectionStart : 0, original.Length) is { } conflict)
+        {
+            QueryLog.Action($"«{TitleOf(doc)}»: изменение данных с параметрами отклонено.");
+            results.ShowFailure("Скрипт не выполнен: " + conflict + ".");
             return;
         }
 
@@ -331,6 +378,13 @@ public partial class QueriesView : UserControl
             return;
         }
 
+        var writes = analysis.ModifiesData;
+        if (writes && !ConfirmDataChanges(profile, analysis, selection))
+        {
+            QueryLog.Action($"«{TitleOf(doc)}»: изменение данных не подтверждено.");
+            return;
+        }
+
         var source = new CancellationTokenSource();
         var scriptId = doc.ScriptId;
         SetBusy(doc, source);
@@ -347,7 +401,9 @@ public partial class QueriesView : UserControl
                     .Select(name => doc.Rows[name].Value())
                     .ToList(),
                 MaxRows = maxRows,
-                CommandTimeoutSeconds = profile.CommandTimeoutSeconds
+                CommandTimeoutSeconds = profile.CommandTimeoutSeconds,
+                // Только после подтверждения выше.
+                AllowDataChanges = writes
             };
 
             // Ни текст запроса, ни значения параметров в лог не пишем.
@@ -362,13 +418,13 @@ public partial class QueriesView : UserControl
         }
         catch (OperationCanceledException)
         {
-            results.ShowFailure("Выполнение отменено.");
+            results.ShowFailure("Выполнение отменено." + (writes ? " Изменения не зафиксированы." : string.Empty));
             QueryLog.Info("Запрос отменён.");
         }
         catch (Exception ex)
         {
             // Любой сбой запуска показываем в «Сообщениях», а не роняем приложение.
-            results.ShowFailure(ex.Message);
+            results.ShowFailure(ex.Message + (writes ? Environment.NewLine + "Изменения не зафиксированы." : string.Empty));
             QueryLog.Warn("Запрос не выполнен.");
         }
         finally
@@ -376,6 +432,28 @@ public partial class QueriesView : UserControl
             SetBusy(doc, null);
             source.Dispose();
         }
+    }
+
+    /// <summary>Почему изменяющий скрипт не прошёл: режим выключен здесь или в настройках.</summary>
+    private string EditingHint(DbConnectionProfile? profile, string sql)
+    {
+        if (CanEditData(profile))
+            return string.Empty;
+        var editing = ReadOnlyValidator.Analyze(sql, SqlAccess.DataChanges);
+        if (!editing.IsAllowed || !editing.ModifiesData)
+            return string.Empty;
+
+        var reason = profile is null ? "Запуск по регионам — только чтение."
+            : !App.Settings.Current.SqlDataEditingEnabled ? "Чтобы изменять данные, включите «Режим редактирования» (Настройки → SQL)."
+            : profile.ReadOnlyIntent ? "Подключение читает с реплики — изменять данные через него нельзя."
+            : "Чтобы изменять данные, отметьте у подключения «Разрешить изменения данных».";
+        return Environment.NewLine + reason;
+    }
+
+    private bool ConfirmDataChanges(DbConnectionProfile profile, SqlAnalysis analysis, bool selection)
+    {
+        var dialog = new DataChangeDialog(profile, analysis.Changes, selection) { Owner = Window.GetWindow(this) };
+        return dialog.ShowDialog() == true;
     }
 
     /// <summary>У каждой вкладки свой запуск: другие вкладки в это время можно править и запускать.</summary>
@@ -410,14 +488,29 @@ public partial class QueriesView : UserControl
             messages.Add(result.Error);
         messages.AddRange(result.Messages);
 
+        var changes = result.Outcome switch
+        {
+            ChangeOutcome.Committed => "Изменения зафиксированы, затронуто строк: "
+                                       + (result.AffectedRows?.ToString() ?? "неизвестно"),
+            ChangeOutcome.RolledBack => "Изменения откатаны",
+            ChangeOutcome.Unknown => "⚠ НЕИЗВЕСТНО, зафиксированы ли изменения",
+            _ => null
+        };
+        if (changes is not null)
+            messages.Insert(0, changes + ".");
+
         var rows = result.ResultSets.Sum(s => s.Rows.Count);
         var summary = (result.Success ? "Выполнено" : "Ошибка — подробности в «Сообщениях»")
                       + (selection ? " (выделенный фрагмент)" : "")
+                      + (changes is null ? "" : " · " + changes)
                       + $" · строк: {rows} · {ResultsPanel.Seconds(result.Elapsed)}"
                       + (result.ResultSets.Any(s => s.Truncated) ? " · показаны не все строки" : "");
         results.Show(
             result.ResultSets.Select((set, i) => ($"Результат {i + 1}", set)).ToList(),
-            messages, summary, openMessages: !result.Success);
+            messages, summary,
+            openMessages: !result.Success || changes is not null && result.ResultSets.Count == 0);
+        if (result.Outcome == ChangeOutcome.Unknown)
+            results.Warn(true);
     }
 
     private void Open_Click(object sender, RoutedEventArgs e) => OpenFile();

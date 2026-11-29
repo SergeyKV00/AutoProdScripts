@@ -42,6 +42,9 @@
           <Button x:Name="CancelButton" Content="■ Отмена" Click="Cancel_Click" Visibility="Collapsed"
                   Style="{StaticResource StopButton}" ToolTip="Остановить цепочку"/>
         </Grid>
+        <Button Content="Показать итоговый скрипт" Click="Preview_Click" Margin="8,0,0,0"
+                Style="{StaticResource ToolbarButton}"
+                ToolTip="Тексты шагов с учётом выключенных условных параметров"/>
         <TextBlock Text="Лимит строк" VerticalAlignment="Center" Margin="16,0,6,0"
                    Foreground="{DynamicResource FgMutedBrush}"/>
         <TextBox x:Name="MaxRowsBox" Width="70" Text="10000" VerticalAlignment="Center"/>

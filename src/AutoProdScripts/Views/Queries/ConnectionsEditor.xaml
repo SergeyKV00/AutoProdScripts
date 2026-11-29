@@ -87,6 +87,8 @@
         <CheckBox x:Name="EncryptBox" Content="Шифровать соединение (Encrypt)" Margin="0,12,0,0"/>
         <CheckBox x:Name="TrustBox" Content="Доверять сертификату сервера (TrustServerCertificate)" Margin="0,6,0,0"/>
         <CheckBox x:Name="ReadOnlyIntentBox" Content="Читать с реплики (ApplicationIntent=ReadOnly)" Margin="0,6,0,0"/>
+        <CheckBox x:Name="AllowDataChangesBox" Content="Разрешить изменения данных" Margin="0,6,0,0"
+                  ToolTip="Действует, только когда включён «Режим редактирования» (Настройки → SQL). С чтением с реплики несовместимо."/>
 
         <Grid Margin="0,8,0,0">
           <Grid.ColumnDefinitions>

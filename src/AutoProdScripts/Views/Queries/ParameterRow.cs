@@ -131,6 +131,9 @@ internal sealed class ParameterRow
     /// <summary>Пользователь включил или выключил условный параметр.</summary>
     public event Action? IncludedChanged;
 
+    /// <summary>Изменилось то, что будет передано: значение, NULL, тип или включённость.</summary>
+    public event Action? ValueChanged;
+
     /// <summary>Параметр стоит только в условных частях скрипта («--?») — его можно выключить.</summary>
     public bool IsOptional
     {
@@ -218,6 +221,8 @@ internal sealed class ParameterRow
             _value.SetResourceReference(Control.BorderBrushProperty, "DangerBrush");
         else
             _value.ClearValue(Control.BorderBrushProperty);
+
+        ValueChanged?.Invoke();
     }
 
     private (string Text, string Brush) Remark(SqlParameterKind kind, bool isNull)

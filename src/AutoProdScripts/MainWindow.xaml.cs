@@ -263,6 +263,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(dlg.ResultPat))
             App.Settings.SavePat(dlg.ResultPat);
 
+        Queries.RefreshDataEditing();
         App.Log.Info("Настройки сохранены.");
         return true;
     }

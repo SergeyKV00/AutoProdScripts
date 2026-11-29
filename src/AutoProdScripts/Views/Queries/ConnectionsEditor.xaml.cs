@@ -132,6 +132,7 @@ public partial class ConnectionsEditor : UserControl
         EncryptBox.IsChecked = profile.Encrypt;
         TrustBox.IsChecked = profile.TrustServerCertificate;
         ReadOnlyIntentBox.IsChecked = profile.ReadOnlyIntent;
+        AllowDataChangesBox.IsChecked = profile.AllowDataChanges;
         ConnectTimeoutBox.Text = profile.ConnectTimeoutSeconds.ToString();
         CommandTimeoutBox.Text = profile.CommandTimeoutSeconds.ToString();
         ExtraBox.Text = profile.ExtraParameters;
@@ -168,6 +169,7 @@ public partial class ConnectionsEditor : UserControl
         profile.Encrypt = EncryptBox.IsChecked == true;
         profile.TrustServerCertificate = TrustBox.IsChecked == true;
         profile.ReadOnlyIntent = ReadOnlyIntentBox.IsChecked == true;
+        profile.AllowDataChanges = AllowDataChangesBox.IsChecked == true;
         profile.ConnectTimeoutSeconds = ParseSeconds(ConnectTimeoutBox.Text, 15);
         profile.CommandTimeoutSeconds = ParseSeconds(CommandTimeoutBox.Text, 60);
         profile.ExtraParameters = ExtraBox.Text.Trim();
@@ -374,6 +376,8 @@ public partial class ConnectionsEditor : UserControl
         profile.Encrypt = source.Encrypt;
         profile.TrustServerCertificate = source.TrustServerCertificate;
         profile.ReadOnlyIntent = source.ReadOnlyIntent;
+        // Вставлена другая строка подключения — разрешение на запись даётся заново.
+        profile.AllowDataChanges = false;
         profile.ConnectTimeoutSeconds = source.ConnectTimeoutSeconds;
         profile.ExtraParameters = source.ExtraParameters;
         if (profile.Name.Length == 0)

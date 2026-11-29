@@ -237,4 +237,24 @@ public sealed class ConditionalFragmentsTests
         Assert.False(layout.IsValid);
         Assert.Contains("#Имя#", layout.Errors[0].ToString());
     }
+
+    [Fact]
+    public void PreviewRemovesDisabledLinesCompletely()
+    {
+        const string sql = "SELECT * FROM t\r\nWHERE 1 = 1\r\n\r\n  --?{\r\n  AND a = @a\r\n  --?}\r\n  AND b = @b --?\r\nORDER BY 1";
+        var layout = ConditionalFragments.Find(sql);
+
+        Assert.Equal("SELECT * FROM t\r\nWHERE 1 = 1\r\n\r\n  AND b = @b --?\r\nORDER BY 1", layout.Preview(sql, ["@a"]));
+        Assert.Equal("SELECT * FROM t\r\nWHERE 1 = 1\r\n\r\nORDER BY 1", layout.Preview(sql, ["@a", "@b"]));
+        Assert.Equal(sql, layout.Preview(sql, []));
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 WHERE a = @a --?", "SELECT 1 WHERE a = @a")]
+    [InlineData("WHERE 1 = 1\r\n  --?{ #Del#\r\n  AND d = 1\r\n  --?}\r\nORDER BY 1", "WHERE 1 = 1\r\n  AND d = 1\r\nORDER BY 1")]
+    [InlineData("AND x = 1 --? #X# пояснение\r\nAND y = 2", "AND x = 1\r\nAND y = 2")]
+    [InlineData("SELECT 1\n--?}", "SELECT 1\n")]
+    [InlineData("SELECT '--?' -- ?обычный\r\n/* --? */", "SELECT '--?' -- ?обычный\r\n/* --? */")]
+    public void StripsOnlyMarkers(string sql, string expected) =>
+        Assert.Equal(expected, ConditionalFragments.StripMarkers(sql));
 }

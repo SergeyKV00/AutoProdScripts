@@ -52,7 +52,15 @@ public sealed class ConditionalLayout
     /// </summary>
     /// <param name="sql">Тот же текст, по которому построена разметка.</param>
     /// <exception cref="InvalidOperationException">В разметке есть ошибки.</exception>
-    public string Apply(string sql, IEnumerable<string> disabled)
+    public string Apply(string sql, IEnumerable<string> disabled) => Cut(sql, disabled, keepLines: true);
+
+    /// <summary>
+    /// То же, что <see cref="Apply"/>, но для показа человеку: убранные строки не оставляют пустых.
+    /// Выполняется не этот текст, а результат <see cref="Apply"/>.
+    /// </summary>
+    public string Preview(string sql, IEnumerable<string> disabled) => Cut(sql, disabled, keepLines: false);
+
+    private string Cut(string sql, IEnumerable<string> disabled, bool keepLines)
     {
         if (!IsValid)
             throw new InvalidOperationException("Ошибка разметки условных параметров: " + Errors[0]);
@@ -81,7 +89,7 @@ public sealed class ConditionalLayout
             var contentEnd = end < 0 ? sql.Length : end > start && sql[end - 1] == '\r' ? end - 1 : end;
             if (!removed.Contains(number))
                 result.Append(sql, start, contentEnd - start);
-            if (end >= 0)
+            if (end >= 0 && (keepLines || !removed.Contains(number)))
                 result.Append(sql, contentEnd, end + 1 - contentEnd);
             start = next;
             number++;
@@ -236,6 +244,39 @@ public static partial class ConditionalFragments
 
     /// <summary>Текст без частей выключенных параметров (см. <see cref="ConditionalLayout.Apply"/>).</summary>
     public static string Apply(string sql, IEnumerable<string> disabled) => Find(sql).Apply(sql, disabled);
+
+    /// <summary>
+    /// Текст без пометок «--?» (вместе с переключателями и всем, что после них в строке). Строка из одной
+    /// пометки убирается целиком. Сами условные части остаются — убирает их <see cref="ConditionalLayout.Preview"/>.
+    /// </summary>
+    public static string StripMarkers(string sql)
+    {
+        var tokens = new TSql170Parser(initialQuotedIdentifiers: true).GetTokenStream(new StringReader(sql), out _);
+        var result = new System.Text.StringBuilder(sql.Length);
+        var copied = 0;
+        foreach (var token in tokens.Where(t => t.TokenType == TSqlTokenType.SingleLineComment
+                                                && Kind(t.Text, out _) != Marker.None))
+        {
+            var start = token.Offset;
+            var end = start + token.Text.TrimEnd('\r', '\n').Length;
+            while (start > copied && sql[start - 1] is ' ' or '\t')
+                start--;
+
+            // Кроме пометки в строке ничего нет — убираем строку вместе с переводом строки.
+            if (start == 0 || sql[start - 1] == '\n')
+            {
+                if (end < sql.Length && sql[end] == '\r')
+                    end++;
+                if (end < sql.Length && sql[end] == '\n')
+                    end++;
+            }
+
+            result.Append(sql, copied, start - copied);
+            copied = end;
+        }
+
+        return result.Append(sql, copied, sql.Length - copied).ToString();
+    }
 
     private static bool Inner((int First, int Last, bool IsLine) part, (int First, int Last, bool IsLine) than) =>
         part.Last - part.First < than.Last - than.First
