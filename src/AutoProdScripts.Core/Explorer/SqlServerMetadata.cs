@@ -32,6 +32,9 @@ public interface IDbMetadataProvider
 
     Task<DbObjectPermissions> GetPermissionsAsync(string connectionString, DbObjectInfo item, CancellationToken cancellationToken);
 
+    /// <summary>Все внешние ключи базы — для соединений в автодополнении.</summary>
+    Task<IReadOnlyList<DbForeignKey>> GetForeignKeysAsync(string connectionString, CancellationToken cancellationToken);
+
     /// <summary>Поиск объекта по имени (schema может быть null — тогда в любой схеме, сначала dbo).</summary>
     Task<DbObjectInfo?> FindObjectAsync(string connectionString, string? schema, string name, CancellationToken cancellationToken);
 }
@@ -89,6 +92,35 @@ public sealed class SqlServerMetadata : IDbMetadataProvider
         DbObjectKind.View => ViewFolders,
         _ => []
     };
+
+    public async Task<IReadOnlyList<DbForeignKey>> GetForeignKeysAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        var rows = await ReadAsync(connectionString, """
+            SELECT f.object_id,
+                   OBJECT_SCHEMA_NAME(f.parent_object_id), OBJECT_NAME(f.parent_object_id),
+                   COL_NAME(fc.parent_object_id, fc.parent_column_id),
+                   OBJECT_SCHEMA_NAME(f.referenced_object_id), OBJECT_NAME(f.referenced_object_id),
+                   COL_NAME(fc.referenced_object_id, fc.referenced_column_id)
+            FROM sys.foreign_keys AS f
+            JOIN sys.foreign_key_columns AS fc ON fc.constraint_object_id = f.object_id
+            ORDER BY f.object_id, fc.constraint_column_id;
+            """, null, r =>
+        {
+            // Без прав на таблицу имена приходят пустыми.
+            string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+            return (Id: r.GetInt32(0), Schema: Text(1), Table: Text(2), Column: Text(3),
+                ReferencedSchema: Text(4), ReferencedTable: Text(5), ReferencedColumn: Text(6));
+        }, cancellationToken).ConfigureAwait(false);
+
+        return rows
+            .GroupBy(r => r.Id)
+            .Where(g => g.All(r => r is { Schema: not null, Table: not null, Column: not null,
+                ReferencedSchema: not null, ReferencedTable: not null, ReferencedColumn: not null }))
+            .Select(g => new DbForeignKey(
+                g.First().Schema!, g.First().Table!, g.Select(r => r.Column!).ToList(),
+                g.First().ReferencedSchema!, g.First().ReferencedTable!, g.Select(r => r.ReferencedColumn!).ToList()))
+            .ToList();
+    }
 
     public Task<IReadOnlyList<DbObjectInfo>> GetDatabasesAsync(string connectionString, CancellationToken cancellationToken) =>
         ReadAsync(connectionString, """

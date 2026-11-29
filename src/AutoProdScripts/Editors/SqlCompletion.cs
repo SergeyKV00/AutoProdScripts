@@ -55,6 +55,8 @@ public sealed class SqlCompletion
     private readonly TextEditor _editor;
     private readonly Func<SqlCompletionTarget?> _target;
     private CompletionWindow? _window;
+    // Список соединений упорядочен нами и не фильтруется на ходу: при каждом изменении строится заново.
+    private bool _joinWindow;
     private int _request;
 
     private SqlCompletion(TextEditor editor, Func<SqlCompletionTarget?> target)
@@ -68,12 +70,20 @@ public sealed class SqlCompletion
         editor.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter || _window is not { } window
-                || window.CompletionList.SelectedItem is not { } selected
+                || window.CompletionList.SelectedItem is not Data { IsSnippet: false } selected
                 || window.EndOffset < window.StartOffset)
                 return;
             var typed = editor.Document.GetText(window.StartOffset, window.EndOffset - window.StartOffset);
             if (string.Equals(typed, selected.Text, StringComparison.OrdinalIgnoreCase))
                 window.Close();
+        };
+        editor.PreviewKeyDown += (_, e) =>
+        {
+            if (_window is null || !_joinWindow || e.Key is not (Key.Back or Key.Delete or Key.Left or Key.Right))
+                return;
+            _window.Close();
+            if (e.Key == Key.Back)
+                editor.Dispatcher.BeginInvoke(() => _ = ShowJoinAsync());
         };
         editor.PreviewKeyDown += (_, e) =>
         {
@@ -92,7 +102,7 @@ public sealed class SqlCompletion
     private void TextEntering(object? sender, TextCompositionEventArgs e)
     {
         // Пробел, скобка, запятая — закрывают список, ничего не вставляя: вставка только по Enter, Tab или щелчку.
-        if (_window is not null && e.Text.Length > 0 && !IsWordChar(e.Text[0]) && e.Text[0] != '[')
+        if (_window is not null && e.Text.Length > 0 && (_joinWindow || !IsWordChar(e.Text[0]) && e.Text[0] != '['))
             _window.Close();
     }
 
@@ -100,6 +110,13 @@ public sealed class SqlCompletion
     {
         if (e.Text.Length == 0)
             return;
+        if (SqlJoinCompletion.Parse(_editor.Text, _editor.CaretOffset) is not null)
+        {
+            _window?.Close();
+            _ = ShowJoinAsync();
+            return;
+        }
+
         if (_window is not null)
         {
             // Ничего не подходит — список не нужен (и Enter не должен ничего вставить).
@@ -124,8 +141,75 @@ public sealed class SqlCompletion
             _ = ShowAsync(explicitly: false);
     }
 
+    /// <summary>Готовые JOIN для команды «u+di» / «u|di» перед курсором.</summary>
+    private async Task ShowJoinAsync()
+    {
+        var request = ++_request;
+        var command = SqlJoinCompletion.Parse(_editor.Text, _editor.CaretOffset);
+        if (command is null)
+            return;
+
+        var target = _target();
+        if (SqlCompletionAnalyzer.Analyze(_editor.Text, _editor.CaretOffset).UseDatabase is { } used && target?.OnDatabase is { } other)
+            target = other(used);
+        var schema = target is null ? null : SqlSchemas.For(target);
+        if (schema is null)
+            return;
+
+        try
+        {
+            await schema.EnsureLoadedAsync();
+            await schema.LoadForeignKeysAsync();
+        }
+        catch (Exception)
+        {
+            // Сервер недоступен или нет прав — соединять не по чему.
+            return;
+        }
+
+        if (request != _request || !_editor.TextArea.IsKeyboardFocusWithin || _window is not null)
+            return;
+        command = SqlJoinCompletion.Parse(_editor.Text, _editor.CaretOffset);
+        if (command is null)
+            return;
+        var items = SqlJoinCompletion.Suggest(command, schema, App.CompletionAliases.Current);
+        if (items.Count == 0)
+            return;
+
+        var window = Open(command.Start, 620, items.Select(i => new Data(i, bracket: false)));
+        _joinWindow = true;
+        window.Show();
+        window.CompletionList.ListBox.SelectedIndex = 0;
+    }
+
+    private CompletionWindow Open(int start, double width, IEnumerable<Data> data)
+    {
+        var window = new CompletionWindow(_editor.TextArea)
+        {
+            StartOffset = start,
+            Width = width,
+            MaxHeight = 320
+        };
+        foreach (var item in data)
+            window.CompletionList.CompletionData.Add(item);
+        Theme(window);
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_window, window))
+                _window = null;
+        };
+        _window = window;
+        return window;
+    }
+
     private async Task ShowAsync(bool explicitly)
     {
+        if (SqlJoinCompletion.Parse(_editor.Text, _editor.CaretOffset) is not null)
+        {
+            await ShowJoinAsync();
+            return;
+        }
+
         var request = ++_request;
         var context = SqlCompletionAnalyzer.Analyze(_editor.Text, _editor.CaretOffset);
         if (context.Expect == SqlExpect.None)
@@ -158,27 +242,18 @@ public sealed class SqlCompletion
         }
 
         var result = SqlCompletionEngine.Suggest(
-            context, schema is { IsLoaded: true } ? schema : null, target?.Variables, target?.TempTables);
+            context, schema is { IsLoaded: true } ? schema : null, target?.Variables, target?.TempTables,
+            App.CompletionAliases.Current);
         if (result.Items.Count == 0 || _window is not null)
             return;
 
         var bracket = context.Prefix.StartsWith('[');
-        var window = new CompletionWindow(_editor.TextArea)
-        {
-            StartOffset = context.WordStart,
-            CloseWhenCaretAtBeginning = !explicitly,
-            Width = 380,
-            MaxHeight = 320
-        };
-        foreach (var item in result.Items.OrderByDescending(i => i.Priority).ThenBy(i => i.Text, StringComparer.OrdinalIgnoreCase))
-            window.CompletionList.CompletionData.Add(new Data(item, bracket));
-        Theme(window);
-        window.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_window, window))
-                _window = null;
-        };
-        _window = window;
+        var window = Open(context.WordStart, 380, result.Items
+            .OrderByDescending(i => i.Priority)
+            .ThenBy(i => i.Text, StringComparer.OrdinalIgnoreCase)
+            .Select(i => new Data(i, bracket)));
+        window.CloseWhenCaretAtBeginning = !explicitly;
+        _joinWindow = false;
         window.Show();
         if (context.Prefix.Length > 0)
             window.CompletionList.SelectItem(context.Prefix);
@@ -238,11 +313,16 @@ public sealed class SqlCompletion
     {
         private readonly string _insert;
 
+        public bool IsSnippet { get; }
+
         public Data(SqlCompletionItem item, bool bracket)
         {
             // Начато «[Имя» — фильтруем и вставляем в скобках.
             Text = bracket ? "[" + item.Text : item.Text;
-            _insert = bracket ? "[" + item.Text.Replace("]", "]]") + "]" : item.Insert;
+            _insert = bracket
+                ? "[" + item.Text.Replace("]", "]]") + "]" + (item.Alias is null ? string.Empty : " " + item.Alias)
+                : item.Insert;
+            IsSnippet = item.Kind == SqlCompletionKind.Snippet;
             Priority = item.Priority;
             // Подпись уже в строке списка; отдельная всплывающая подсказка не нужна.
             Description = null;
@@ -255,8 +335,23 @@ public sealed class SqlCompletion
         public object? Description { get; }
         public double Priority { get; }
 
-        public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs) =>
-            textArea.Document.Replace(completionSegment, _insert);
+        public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs)
+        {
+            var document = textArea.Document;
+            if (!IsSnippet)
+            {
+                document.Replace(completionSegment, _insert);
+                return;
+            }
+
+            var start = completionSegment.Offset;
+            var line = document.GetLineByOffset(start);
+            var indent = new string(document.GetText(line.Offset, start - line.Offset).TakeWhile(c => c is ' ' or '\t').ToArray());
+            var newLine = TextUtilities.GetNewLineFromDocument(document, line.LineNumber);
+            var (text, caret) = SnippetExpander.Expand(_insert, indent, newLine);
+            document.Replace(completionSegment, text);
+            textArea.Caret.Offset = start + caret;
+        }
 
         private static FrameworkElement Row(SqlCompletionItem item)
         {
@@ -288,6 +383,8 @@ public sealed class SqlCompletion
             SqlCompletionKind.Variable => "@",
             SqlCompletionKind.TempTable => "#",
             SqlCompletionKind.CommonTable => "◌",
+            SqlCompletionKind.Snippet => "✂",
+            SqlCompletionKind.Join => "⋈",
             _ => "·"
         };
     }

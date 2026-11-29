@@ -15,9 +15,9 @@
     <!-- Строка меню: слева меню (зависит от раздела: в «Запросах» нет git и PR), справа переключатель разделов. -->
     <DockPanel DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,8,2">
-      <RadioButton Content="Репозиторий" IsChecked="True" GroupName="Section"
+      <RadioButton x:Name="RepoSectionButton" Content="Репозиторий" IsChecked="True" GroupName="Section"
                    Style="{StaticResource SectionButton}" Click="RepoSection_Click"/>
-      <RadioButton Content="Запросы" GroupName="Section"
+      <RadioButton x:Name="QueriesSectionButton" Content="Запросы" GroupName="Section"
                    Style="{StaticResource SectionButton}" Click="QueriesSection_Click"/>
     </StackPanel>
     <Menu VerticalAlignment="Center">
@@ -36,7 +36,6 @@
         <MenuItem x:Name="QueriesConnectionsItem" Header="Подключения…" Click="QueriesConnections_Click"
                   Visibility="Collapsed"/>
         <Separator/>
-        <MenuItem Header="Настройки…" Click="Settings_Click"/>
         <MenuItem Header="Выход" Click="Exit_Click"/>
       </MenuItem>
       <MenuItem x:Name="GitMenu" Header="Git">
@@ -64,6 +63,7 @@
         <MenuItem x:Name="QueriesLogsItem" Header="Панель логов" IsCheckable="True" InputGestureText="Ctrl+J"
                   Click="QueriesLogs_Click" Visibility="Collapsed"/>
       </MenuItem>
+      <MenuItem Header="Настройки" Click="Settings_Click"/>
     </Menu>
     </DockPanel>
 
@@ -117,6 +117,15 @@
 
     <Grid>
     <queries:QueriesView x:Name="Queries" Visibility="Collapsed"/>
+    <!-- Вместо раздела «Репозиторий», пока папка репозитория не указана. -->
+    <StackPanel x:Name="RepoPlaceholder" Visibility="Collapsed" MaxWidth="520" Margin="16"
+                HorizontalAlignment="Center" VerticalAlignment="Center">
+      <TextBlock Text="Репозиторий не настроен" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"
+                 Foreground="{DynamicResource FgBrush}"/>
+      <TextBlock x:Name="RepoPlaceholderText" TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,16"
+                 Foreground="{DynamicResource FgMutedBrush}"/>
+      <Button Content="Настроить репозиторий…" Click="Settings_Click" HorizontalAlignment="Center" Padding="16,6"/>
+    </StackPanel>
     <Grid x:Name="RepoArea">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" MinWidth="320"/>

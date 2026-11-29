@@ -56,3 +56,12 @@ public sealed record DbColumnInfo(
 
 /// <summary>Права текущего логина на объект — от них зависит доступность действий в меню.</summary>
 public sealed record DbObjectPermissions(bool CanSelect, bool CanViewDefinition);
+
+/// <summary>Внешний ключ: <paramref name="Columns"/> таблицы ссылаются на <paramref name="ReferencedColumns"/> по порядку.</summary>
+public sealed record DbForeignKey(
+    string Schema,
+    string Table,
+    IReadOnlyList<string> Columns,
+    string ReferencedSchema,
+    string ReferencedTable,
+    IReadOnlyList<string> ReferencedColumns);

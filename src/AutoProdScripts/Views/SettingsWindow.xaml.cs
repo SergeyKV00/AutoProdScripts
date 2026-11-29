@@ -16,6 +16,7 @@ public partial class SettingsWindow : Window
 {
     private readonly bool _openMicrosoftLogin;
     private readonly bool _openAutoPrTab;
+    private readonly bool _openQueries;
     private bool _microsoftAuth;
     private bool _autoTemplateTouched;
     private List<SavedReviewer> _autoReviewers = new();
@@ -28,11 +29,16 @@ public partial class SettingsWindow : Window
     public AppSettings? ResultSettings { get; private set; }
     public string? ResultPat { get; private set; }
 
-    public SettingsWindow(bool openMicrosoftLogin = false, bool openAutoPrTab = false)
+    /// <param name="openQueries">Окно открыто из раздела «Запросы»: сразу показываем его настройки.</param>
+    public SettingsWindow(bool openMicrosoftLogin = false, bool openAutoPrTab = false, bool openQueries = false)
     {
+        _openQueries = openQueries;
         _openMicrosoftLogin = openMicrosoftLogin;
         _openAutoPrTab = openAutoPrTab;
         InitializeComponent();
+        Wizard.BeforeImport = () => DatabaseConnections.ConfirmDiscard() && DatabaseRegions.ConfirmDiscard();
+        Wizard.CollectAliases = CompletionEditor.Collect;
+        Wizard.Imported += AfterImport;
         Loaded += async (_, _) => await LoadAsync();
     }
 
@@ -47,6 +53,34 @@ public partial class SettingsWindow : Window
         RepoBox.Text = s.AzureDevOpsRepo;
         BaseBranchBox.Text = s.LastBaseBranch;
         _autoReviewers = (s.AutoReviewers ?? new List<SavedReviewer>()).Select(r => r.Copy()).ToList();
+        LoadTemplates(s);
+        LoadRecipients(s.TelegramTags);
+        AutoCompleteBox.IsChecked = s.AutoCompletePullRequest;
+        DataEditingBox.IsChecked = s.SqlDataEditingEnabled;
+        CompletionEditor.Load(App.CompletionAliases.Copy());
+        UpdateAutoReviewersLabel();
+        RefreshTokenMenu();
+        UpdateAutoPreview();
+        _microsoftAuth = _openMicrosoftLogin || s.AuthMode == AzureAuthMode.MicrosoftAccount;
+        ApplyAuthModePanels();
+        RefreshMicrosoftAccountLabel();
+        if (_openAutoPrTab)
+            SelectTab(AutoPrTab);
+        else if (_openQueries && !_openMicrosoftLogin)
+            SettingsTabs.SelectedItem = QueriesMainTab;
+        else if (_microsoftAuth)
+            MicrosoftSignInButton.Focus();
+
+        var existingPat = App.Settings.LoadPat();
+        if (!string.IsNullOrEmpty(existingPat))
+            PatBox.Password = existingPat;
+
+        await RefreshProjectHintsAsync();
+        await RefreshBranchesAsync();
+    }
+
+    private void LoadTemplates(AppSettings s)
+    {
         AutoBaseBranchBox.Text = string.IsNullOrWhiteSpace(s.AutoBaseBranch)
             ? (string.IsNullOrWhiteSpace(s.LastBaseBranch) ? "master" : s.LastBaseBranch)
             : s.AutoBaseBranch;
@@ -57,34 +91,17 @@ public partial class SettingsWindow : Window
             ? AutoPrTemplate.DefaultTelegramTemplate
             : s.TelegramMessageTemplate;
         TelegramLinkCaptionBox.Text = AutoPrTemplate.LinkCaptionOrDefault(s.TelegramLinkCaption);
-        LoadRecipients(s.TelegramTags);
         LoadTimeZones(s.TelegramTimeZoneId);
         LoadTimeTexts(s.TelegramTimeTexts);
+        _customTemplates.Clear();
+        CustomTemplatesHost.Children.Clear();
         foreach (var part in s.TelegramCustomTemplates ?? new List<TelegramCustomTemplate>())
         {
             if (!string.IsNullOrWhiteSpace(part.Name))
                 AddCustomTemplateRow(part.Name.Trim(), part.Value);
         }
-        AutoCompleteBox.IsChecked = s.AutoCompletePullRequest;
-        DataEditingBox.IsChecked = s.SqlDataEditingEnabled;
         LoadLinkTemplates(s.LinkTemplates);
-        UpdateAutoReviewersLabel();
-        RefreshTokenMenu();
         UpdateAutoPreview();
-        _microsoftAuth = _openMicrosoftLogin || s.AuthMode == AzureAuthMode.MicrosoftAccount;
-        ApplyAuthModePanels();
-        RefreshMicrosoftAccountLabel();
-        if (_openAutoPrTab)
-            SettingsTabs.SelectedItem = AutoPrTab;
-        else if (_microsoftAuth)
-            MicrosoftSignInButton.Focus();
-
-        var existingPat = App.Settings.LoadPat();
-        if (!string.IsNullOrEmpty(existingPat))
-            PatBox.Password = existingPat;
-
-        await RefreshProjectHintsAsync();
-        await RefreshBranchesAsync();
     }
 
     private async void Browse_Click(object sender, RoutedEventArgs e)
@@ -107,7 +124,9 @@ public partial class SettingsWindow : Window
         var path = ProjectPathBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
         {
-            ProjectPathHint.Text = "Укажите существующую папку репозитория.";
+            ProjectPathHint.Text = path.Length == 0
+                ? "Нужна только для работы с репозиторием и PR. «Запросы» работают без неё."
+                : "Укажите существующую папку репозитория.";
             GitHint.Text = string.Empty;
             return Task.CompletedTask;
         }
@@ -307,9 +326,11 @@ public partial class SettingsWindow : Window
     private void Save_Click(object sender, RoutedEventArgs e)
     {
         var path = ProjectPathBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        // Репозиторий и вход в Azure DevOps не обязательны: «Запросы» работают без них,
+        // а Create PR сам проверяет авторизацию.
+        if (path.Length > 0 && !Directory.Exists(path))
         {
-            MessageBox.Show(this, "Укажите корректный путь к проекту.", "Настройка",
+            MessageBox.Show(this, "Папка репозитория не найдена. Укажите существующую или очистите поле.", "Настройка",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -317,28 +338,12 @@ public partial class SettingsWindow : Window
         var authMode = _microsoftAuth
             ? AzureAuthMode.MicrosoftAccount
             : AzureAuthMode.Pat;
-        if (authMode == AzureAuthMode.Pat)
-        {
-            if (string.IsNullOrWhiteSpace(PatBox.Password) && !App.Settings.HasPat())
-            {
-                MessageBox.Show(this, "Укажите PAT Azure DevOps.", "Настройка",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-        }
-        else if (!MicrosoftAccountAuthService.HasSignedInAccount())
-        {
-            MessageBox.Show(this, "Войдите в учётную запись Microsoft.", "Настройка",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
         CommitRecipientInput();
         if (string.IsNullOrWhiteSpace(TelegramTemplateBox.Text) || HasBrokenToken(TelegramTemplateBox.Text))
         {
             MessageBox.Show(this, "Шаблон сообщения пуст или в нём не закрыта фигурная скобка.", "Настройка",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
-            SettingsTabs.SelectedItem = AutoPrTab;
+            SelectTab(AutoPrTab);
             return;
         }
 
@@ -346,21 +351,21 @@ public partial class SettingsWindow : Window
         {
             MessageBox.Show(this, "Укажите текст ссылки на PR.", "Настройка",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
-            SettingsTabs.SelectedItem = AutoPrTab;
+            SelectTab(AutoPrTab);
             TelegramLinkCaptionBox.Focus();
             return;
         }
 
         if (!TryCollectTimeTexts(out var timeTexts))
         {
-            SettingsTabs.SelectedItem = AutoPrTab;
+            SelectTab(AutoPrTab);
             return;
         }
 
         CommitLinkTemplateEditor();
         if (!TryValidateLinkTemplates(out var linkTemplates))
         {
-            SettingsTabs.SelectedItem = LinkTemplatesTab;
+            SelectTab(LinkTemplatesTab);
             return;
         }
 
@@ -378,7 +383,27 @@ public partial class SettingsWindow : Window
         {
             MessageBox.Show(this, $"Сообщение длиннее {AutoPrTemplate.TelegramMaxLength} символов — Telegram его не примет.",
                 "Настройка", MessageBoxButton.OK, MessageBoxImage.Warning);
-            SettingsTabs.SelectedItem = AutoPrTab;
+            SelectTab(AutoPrTab);
+            return;
+        }
+
+        var aliases = CompletionEditor.Collect();
+        if (aliases.Validate() is { } aliasError)
+        {
+            MessageBox.Show(this, aliasError, "Автодополнение", MessageBoxButton.OK, MessageBoxImage.Warning);
+            SelectTab(CompletionTab);
+            return;
+        }
+
+        try
+        {
+            App.CompletionAliases.Save(aliases);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Не удалось сохранить алиасы: " + ex.Message, "Автодополнение",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            SelectTab(CompletionTab);
             return;
         }
 
@@ -390,9 +415,10 @@ public partial class SettingsWindow : Window
             AzureDevOpsRepo = RepoBox.Text.Trim(),
             LastBaseBranch = string.IsNullOrWhiteSpace(BaseBranchBox.Text) ? "master" : BaseBranchBox.Text.Trim(),
             RemoteName = "origin",
-            IsConfigured = true,
+            IsConfigured = path.Length > 0,
             SqlDataEditingEnabled = DataEditingBox.IsChecked == true,
             Theme = App.Settings.Current.Theme,
+            LastSectionQueries = App.Settings.Current.LastSectionQueries,
             AuthMode = authMode,
             SavedReviewers = (App.Settings.Current.SavedReviewers ?? new List<SavedReviewer>())
                 .Select(r => r.Copy())
@@ -437,12 +463,31 @@ public partial class SettingsWindow : Window
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e) =>
         e.Cancel = !DatabaseConnections.ConfirmDiscard() || !DatabaseRegions.ConfirmDiscard();
 
-    private void SettingsTabs_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void RepositoryTabs_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (!ReferenceEquals(e.Source, SettingsTabs))
+        if (!ReferenceEquals(e.Source, RepositoryTabs))
             return;
-        if (ReferenceEquals(SettingsTabs.SelectedItem, AutoPrTab))
+        if (ReferenceEquals(RepositoryTabs.SelectedItem, AutoPrTab))
             _autoTemplateTouched = true;
+    }
+
+    /// <summary>Открыть вложенную вкладку вместе с основной.</summary>
+    private void SelectTab(TabItem tab)
+    {
+        var group = (TabControl)tab.Parent;
+        SettingsTabs.SelectedItem = (TabItem)group.Parent;
+        group.SelectedItem = tab;
+    }
+
+    // Импорт уже записан на диск. Поля окна обновляются, иначе «Сохранить» вернуло бы прежнее.
+    private void AfterImport(ImportOutcome outcome)
+    {
+        DatabaseConnections.Reload();
+        DatabaseRegions.Reload();
+        if (outcome.Aliases is { } aliases)
+            CompletionEditor.Load(aliases);
+        if (outcome.Templates)
+            LoadTemplates(App.Settings.Current);
     }
 
     private void AutoTemplate_Changed(object sender, RoutedEventArgs e) => UpdateAutoPreview();
@@ -724,6 +769,9 @@ public partial class SettingsWindow : Window
         var fromBox = new TextBox { Text = from, Width = 72, Margin = new Thickness(0, 0, 6, 0), ToolTip = "09:00" };
         var toBox = new TextBox { Text = to, Width = 72, Margin = new Thickness(0, 0, 6, 0), ToolTip = "12:00" };
         var textBox = new TextBox { Text = text, MinWidth = 140, ToolTip = "Доброе утро" };
+        Placeholder.Apply(fromBox, "С, 09:00");
+        Placeholder.Apply(toBox, "До, 12:00");
+        Placeholder.Apply(textBox, "Доброе утро");
         fromBox.TextChanged += (_, _) => UpdateAutoPreview();
         toBox.TextChanged += (_, _) => UpdateAutoPreview();
         textBox.TextChanged += (_, _) => UpdateAutoPreview();

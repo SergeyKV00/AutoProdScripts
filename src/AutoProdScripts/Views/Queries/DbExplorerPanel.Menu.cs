@@ -253,6 +253,7 @@ public partial class DbExplorerPanel
             generate.ToolTip = "Текст в новой вкладке. INSERT/UPDATE/DELETE не выполняются: раздел только для чтения.";
             Menu.Items.Add(generate);
             Menu.Items.Add(Item("Копировать полное имя", () => CopyText(name), "Ctrl+C"));
+            Menu.Items.Add(Item("Задать алиас…", () => SetAlias(item)));
             Menu.Items.Add(new Separator());
             Menu.Items.Add(Item("Обновить", () => _ = RefreshNodeAsync(node), "F5"));
             var export = Item("Экспорт данных в CSV…", () => OpenData(node, export: true));
@@ -278,6 +279,27 @@ public partial class DbExplorerPanel
         }
 
         Menu.Items.Add(Item(item.Schema is null ? "Копировать имя" : "Копировать полное имя", () => CopyText(name), "Ctrl+C"));
+        if (item.Kind == DbObjectKind.Synonym)
+            Menu.Items.Add(Item("Задать алиас…", () => SetAlias(item)));
+    }
+
+    /// <summary>Алиас, который автодополнение дописывает после имени таблицы.</summary>
+    private void SetAlias(DbObjectInfo item)
+    {
+        var current = App.CompletionAliases.Current.AliasFor(item.Schema, item.Name) ?? string.Empty;
+        var dialog = new InputDialog("Алиас таблицы", $"Алиас для «{item.DisplayName}» (пусто — убрать):", current) { Owner = Owner };
+        if (dialog.ShowDialog() != true || dialog.Value.Trim() == current)
+            return;
+
+        var aliases = App.CompletionAliases.Copy();
+        aliases.SetAlias(item.Schema, item.Name, dialog.Value);
+        if (aliases.Validate() is { } error)
+        {
+            MessageBox.Show(Owner, error, "Алиас таблицы", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        TryChange(() => App.CompletionAliases.Save(aliases));
     }
 
     /// <summary>Пункты, для которых у логина нет прав, выключаются (проверка — по открытию меню).</summary>

@@ -405,6 +405,7 @@ public partial class ChainView : UserControl
                 Text = !string.IsNullOrEmpty(binding?.Source) ? binding.Source : name,
                 Margin = new Thickness(6, 0, 0, 0)
             };
+            Placeholder.Apply(value, "Параметр или колонка");
 
             void Apply()
             {
@@ -569,6 +570,8 @@ public partial class ChainView : UserControl
         var label = new TextBox { Text = parameter.Label, ToolTip = "Подпись" };
         var kind = ParameterKinds.Combo(parameter.Kind);
         var fallback = new TextBox { Text = parameter.DefaultValue ?? string.Empty, ToolTip = "Значение по умолчанию" };
+        Placeholder.Apply(label, "Подпись");
+        Placeholder.Apply(fallback, "Значение по умолчанию");
         label.TextChanged += (_, _) =>
         {
             parameter.Label = label.Text.Trim();

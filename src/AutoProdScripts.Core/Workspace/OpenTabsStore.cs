@@ -15,6 +15,9 @@ public sealed class OpenTabState
     /// <summary>Цепочка библиотеки. Взаимоисключается со <see cref="ScriptId"/>.</summary>
     public Guid? ChainId { get; set; }
 
+    /// <summary>Закреплённая вкладка: стоит первой и не закрывается вместе с остальными.</summary>
+    public bool Pinned { get; set; }
+
     /// <summary>Название черновика (для связанного скрипта берётся из библиотеки).</summary>
     public string Name { get; set; } = string.Empty;
 
@@ -102,6 +105,7 @@ public sealed class OpenTabsStore
             {
                 ScriptId = t.ChainId is null ? t.ScriptId : null,
                 ChainId = t.ChainId,
+                Pinned = t.Pinned,
                 Name = t.Name ?? string.Empty,
                 Text = t.ChainId is null && t.Text is { Length: <= MaxTextLength } ? t.Text : null,
                 ConnectionId = t.ConnectionId,
@@ -116,9 +120,9 @@ public sealed class OpenTabsStore
             .Where(t => t.ScriptId is not null || t.ChainId is not null || t.Text is not null)
             .ToList();
 
-        // Одна цепочка за раз: редактор цепочки в разделе один.
+        // Из цепочек восстанавливаются первая и все закреплённые.
         var firstChain = tabs.FindIndex(t => t.ChainId is not null);
-        tabs = tabs.Where((t, i) => t.ChainId is null || i == firstChain).ToList();
+        tabs = tabs.Where((t, i) => t.ChainId is null || i == firstChain || t.Pinned).ToList();
 
         return new OpenTabsState
         {

@@ -13,6 +13,9 @@ public sealed class AppSettings
     /// <summary>Режим редактирования SQL: разрешает изменять данные там, где это разрешено и подключению.</summary>
     public bool SqlDataEditingEnabled { get; set; }
     public string Theme { get; set; } = "Dark";
+
+    /// <summary>Раздел, открытый пользователем последним; null — ещё не выбирали.</summary>
+    public bool? LastSectionQueries { get; set; }
     public AzureAuthMode AuthMode { get; set; } = AzureAuthMode.Pat;
     public List<SavedReviewer> SavedReviewers { get; set; } = new();
 

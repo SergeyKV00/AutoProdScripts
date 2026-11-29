@@ -112,14 +112,26 @@ public partial class MainWindow : Window
 
     private bool InQueries => Queries.Visibility == Visibility.Visible;
 
-    private void RepoSection_Click(object sender, RoutedEventArgs e) => ShowSection(queries: false);
+    private void RepoSection_Click(object sender, RoutedEventArgs e) => SelectSection(queries: false);
 
-    private void QueriesSection_Click(object sender, RoutedEventArgs e) => ShowSection(queries: true);
+    private void QueriesSection_Click(object sender, RoutedEventArgs e) => SelectSection(queries: true);
+
+    /// <summary>Выбор пользователя: запоминается, чтобы следующий запуск открылся с этого раздела.</summary>
+    private void SelectSection(bool queries)
+    {
+        ShowSection(queries);
+        var settings = App.Settings.Current;
+        if (settings.LastSectionQueries == queries)
+            return;
+
+        settings.LastSectionQueries = queries;
+        App.Settings.Save(settings);
+    }
+
+    private static bool HasRepository => Directory.Exists(App.Settings.Current.ProjectPath);
 
     private void ShowSection(bool queries)
     {
-        RepoArea.Visibility = queries ? Visibility.Collapsed : Visibility.Visible;
-        RepoToolbarRow.Visibility = RepoArea.Visibility;
         Queries.Visibility = queries ? Visibility.Visible : Visibility.Collapsed;
         // Меню показывает только то, что относится к разделу.
         var repo = queries ? Visibility.Collapsed : Visibility.Visible;
@@ -128,8 +140,26 @@ public partial class MainWindow : Window
             item.Visibility = repo;
         foreach (var item in new[] { QueriesNewItem, QueriesOpenItem, QueriesSaveItem, QueriesCloseItem, QueriesConnectionsItem, QueriesExplorerItem, QueriesLogsItem })
             item.Visibility = query;
+        UpdateRepoState();
         if (queries)
             Queries.Activate();
+    }
+
+    /// <summary>Без репозитория вместо рабочей части — приглашение настроить, действия git и PR недоступны.</summary>
+    private void UpdateRepoState()
+    {
+        var ready = HasRepository;
+        var shown = !InQueries;
+        RepoArea.Visibility = shown && ready ? Visibility.Visible : Visibility.Collapsed;
+        RepoToolbarRow.Visibility = RepoArea.Visibility;
+        RepoPlaceholder.Visibility = shown && !ready ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var item in new[] { RepoSaveItem, RepoQuickAddItem, GitMenu, PrMenu })
+            item.IsEnabled = ready;
+
+        var path = App.Settings.Current.ProjectPath;
+        RepoPlaceholderText.Text = string.IsNullOrWhiteSpace(path)
+            ? "Укажите папку репозитория, чтобы работать со скриптами, git и pull request. Раздел «Запросы» доступен без этого."
+            : $"Папка репозитория не найдена: {path}";
     }
 
     private void QueriesNew_Click(object sender, RoutedEventArgs e) => Queries.NewTab();
@@ -239,15 +269,11 @@ public partial class MainWindow : Window
 
     private async Task OnLoadedAsync()
     {
-        if (!App.Settings.Current.IsConfigured ||
-            string.IsNullOrWhiteSpace(App.Settings.Current.ProjectPath) ||
-            !Directory.Exists(App.Settings.Current.ProjectPath))
+        // Открываем последний раздел; пока его не выбирали, без репозитория — «Запросы».
+        if (App.Settings.Current.LastSectionQueries ?? !HasRepository)
         {
-            if (!ShowSettingsDialog())
-            {
-                Close();
-                return;
-            }
+            QueriesSectionButton.IsChecked = true;
+            ShowSection(queries: true);
         }
 
         await InitializeWorkspaceAsync();
@@ -255,7 +281,7 @@ public partial class MainWindow : Window
 
     private bool ShowSettingsDialog(bool openMicrosoftLogin = false, bool openAutoPrTab = false)
     {
-        var dlg = new SettingsWindow(openMicrosoftLogin, openAutoPrTab) { Owner = this };
+        var dlg = new SettingsWindow(openMicrosoftLogin, openAutoPrTab, openQueries: InQueries) { Owner = this };
         if (dlg.ShowDialog() != true || dlg.ResultSettings is null)
             return false;
 
@@ -270,8 +296,14 @@ public partial class MainWindow : Window
 
     private async Task InitializeWorkspaceAsync()
     {
-        var path = App.Settings.Current.ProjectPath;
-        _git = new GitCliService(path);
+        UpdateRepoState();
+        if (!HasRepository)
+        {
+            ClearWorkspace();
+            return;
+        }
+
+        _git = new GitCliService(App.Settings.Current.ProjectPath);
         UpdateTitle();
 
         if (!_git.IsGitAvailable(out var gitMsg))
@@ -294,6 +326,18 @@ public partial class MainWindow : Window
         await RefreshBranchUiAsync();
         await RefreshChangesAsync();
         RefreshAuthStatus();
+        SetStatus("готов");
+    }
+
+    private void ClearWorkspace()
+    {
+        _git = null;
+        _currentBranch = null;
+        _branchRefs = new List<GitBranchRef>();
+        UpdateTitle();
+        RefreshTree();
+        BranchStatusText.Text = "ветка: —";
+        AuthStatusText.Text = "вход: —";
         SetStatus("готов");
     }
 
@@ -1874,6 +1918,9 @@ public partial class MainWindow : Window
                     return;
 
                 await InitializeWorkspaceAsync();
+                if (_git is null)
+                    return;
+
                 settings = App.Settings.Current;
                 if (!AutoPrTemplate.IsReady(settings))
                 {

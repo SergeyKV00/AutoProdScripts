@@ -36,6 +36,16 @@ public sealed class SqlSchemaCache : ISqlSchema
 
     public IReadOnlyList<DbObjectInfo> Objects => _objects;
 
+    private volatile IReadOnlyList<DbForeignKey>? _foreignKeys;
+
+    public IReadOnlyList<DbForeignKey>? ForeignKeys => _foreignKeys;
+
+    /// <summary>Загрузить внешние ключи, если ещё не загружены: нужны только для соединений.</summary>
+    public Task LoadForeignKeysAsync() => Task.Run(async () =>
+    {
+        _foreignKeys ??= await _provider.GetForeignKeysAsync(_connectionString(), default).ConfigureAwait(false);
+    });
+
     /// <summary>Объекты загружены.</summary>
     public bool IsLoaded { get; private set; }
 

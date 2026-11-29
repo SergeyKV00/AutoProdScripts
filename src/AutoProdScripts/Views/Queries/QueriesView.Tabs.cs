@@ -2,10 +2,13 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Library;
 using AutoProdScripts.Core.Workspace;
+using Path = System.Windows.Shapes.Path;
 
 namespace AutoProdScripts.Views.Queries;
 
@@ -74,12 +77,43 @@ public partial class QueriesView
 
     // ---------- создание и открытие ----------
 
-    private QueryDocument AddDocument(QueryDocument doc, int? index = null)
+    /// <summary>Новая вкладка встаёт справа от всех (закреплённая — в конец закреплённых).</summary>
+    private QueryDocument AddDocument(QueryDocument doc)
     {
-        _documents.Insert(index ?? _documents.Count, doc);
+        _documents.Insert(AllowedIndex(doc, _documents.Count), doc);
         CreateChrome(doc);
         UpdateOpenEditorsTitle();
         return doc;
+    }
+
+    private int AllowedIndex(QueryDocument doc, int wanted) =>
+        TabOrder.Clamp(_documents.Where(d => d != doc).Select(d => d.Pinned).ToList(), doc.Pinned, wanted);
+
+    /// <summary>Переставить вкладку; wanted — позиция среди остальных вкладок.</summary>
+    private void MoveDocument(QueryDocument doc, int wanted)
+    {
+        var index = AllowedIndex(doc, wanted);
+        if (index == _documents.IndexOf(doc))
+            return;
+        _documents.Remove(doc);
+        _documents.Insert(index, doc);
+        TabStrip.Children.Remove(doc.Tab);
+        TabStrip.Children.Insert(index, doc.Tab!);
+        OpenList.Children.Remove(doc.ExplorerRow);
+        OpenList.Children.Insert(index, doc.ExplorerRow!);
+        ScheduleSessionSave();
+    }
+
+    /// <summary>Закреплённая встаёт в конец закреплённых, открепленная — первой среди обычных.</summary>
+    private void SetPinned(QueryDocument doc, bool pinned)
+    {
+        if (!_documents.Contains(doc) || doc.Pinned == pinned)
+            return;
+        doc.Pinned = pinned;
+        MoveDocument(doc, _documents.Count(d => d != doc && d.Pinned));
+        RefreshChrome(doc);
+        ScheduleSessionSave();
+        QueryLog.Action($"Вкладка {(pinned ? "закреплена" : "откреплена")}: «{TitleOf(doc)}».");
     }
 
     /// <summary>Подключение новой вкладки — как у активной: так было до появления вкладок.</summary>
@@ -100,7 +134,7 @@ public partial class QueriesView
         var doc = new QueryDocument { DraftText = sql, DraftName = name.Length > 0 ? name : UniqueDraftName() };
         SetText(doc, sql);
         InheritConnection(doc);
-        return AddDocument(doc, _active is null ? null : _documents.IndexOf(_active) + 1);
+        return AddDocument(doc);
     }
 
     private string UniqueDraftName()
@@ -172,7 +206,7 @@ public partial class QueriesView
         var doc = new QueryDocument { Saved = script };
         SetText(doc, script.Sql);
         UseScriptConnection(doc, script);
-        AddDocument(doc, _active is null ? null : _documents.IndexOf(_active) + 1);
+        AddDocument(doc);
         ActivateDocument(doc);
         if (!doc.Regional && doc.ConnectionId is null && script.ConnectionName.Length > 0)
             doc.Results.Summary = $"Подключения «{script.ConnectionName}» на этом ПК нет. Выберите другое.";
@@ -187,15 +221,13 @@ public partial class QueriesView
             return;
         }
 
-        ActivateDocument(CreateChainDocument(chain, NextIndex()));
+        ActivateDocument(CreateChainDocument(chain));
     }
 
-    private void NewChain() => ActivateDocument(CreateChainDocument(new LibraryChain(), NextIndex()));
-
-    private int? NextIndex() => _active is null ? null : _documents.IndexOf(_active) + 1;
+    private void NewChain() => ActivateDocument(CreateChainDocument(new LibraryChain()));
 
     /// <summary>Вкладка цепочки со своим редактором: у каждой свои шаги, параметры, результаты и запуск.</summary>
-    private QueryDocument CreateChainDocument(LibraryChain chain, int? index = null)
+    private QueryDocument CreateChainDocument(LibraryChain chain, bool pinned = false)
     {
         var view = new ChainView();
         view.Open(chain);
@@ -203,7 +235,7 @@ public partial class QueriesView
         view.LinkOpenRequested += OpenScript;
         view.BusyChanged += _ => RefreshChrome();
         view.TitleChanged += RefreshChrome;
-        return AddDocument(new QueryDocument(view), index);
+        return AddDocument(new QueryDocument(view) { Pinned = pinned });
     }
 
     // ---------- переключение ----------
@@ -242,7 +274,15 @@ public partial class QueriesView
         RefreshChrome();
         ScheduleSessionSave();
         if (changed)
+        {
             QueryLog.Action($"Вкладка: «{TitleOf(doc)}».");
+            // После разметки: только что добавленная вкладка ещё не имеет места в полосе.
+            Dispatcher.BeginInvoke(() =>
+            {
+                doc.Tab?.BringIntoView();
+                doc.ExplorerRow?.BringIntoView();
+            }, DispatcherPriority.Loaded);
+        }
         if (!doc.IsChain && IsLoaded)
             Dispatcher.BeginInvoke(() => Editor.Focus(), DispatcherPriority.Input);
     }
@@ -359,7 +399,10 @@ public partial class QueriesView
         var tabRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         tabRow.Children.Add(tabDirty);
         tabRow.Children.Add(tabTitle);
-        tabRow.Children.Add(CloseMark(doc));
+        var tabClose = CloseMark(doc);
+        var tabPin = PinMark(doc);
+        tabRow.Children.Add(tabPin);
+        tabRow.Children.Add(tabClose);
         var tab = new Border
         {
             Child = tabRow,
@@ -386,9 +429,12 @@ public partial class QueriesView
         text.Children.Add(titleLine);
         text.Children.Add(rowHint);
         var close = CloseMark(doc);
+        var pin = PinMark(doc);
         DockPanel.SetDock(close, Dock.Right);
+        DockPanel.SetDock(pin, Dock.Right);
         var line = new DockPanel();
         line.Children.Add(close);
+        line.Children.Add(pin);
         line.Children.Add(text);
         var row = new Border
         {
@@ -410,6 +456,70 @@ public partial class QueriesView
         doc.ExplorerTitle = rowTitle;
         doc.ExplorerDirty = rowDirty;
         doc.ExplorerHint = rowHint;
+        doc.TabClose = tabClose;
+        doc.TabPin = tabPin;
+        doc.ExplorerClose = close;
+        doc.ExplorerPin = pin;
+        Draggable(tab, doc, horizontal: true);
+        Draggable(row, doc, horizontal: false);
+    }
+
+    // Перетаскивание: порядок меняется сразу, пока вкладку ведут над соседними.
+    private const string TabDragFormat = "AutoProdScripts.QueryTab";
+    private QueryDocument? _dragged;
+
+    private void Draggable(Border element, QueryDocument doc, bool horizontal)
+    {
+        Point? pressed = null;
+        element.AllowDrop = true;
+        element.PreviewMouseLeftButtonDown += (_, e) => pressed = e.GetPosition(element);
+        element.PreviewMouseLeftButtonUp += (_, _) => pressed = null;
+        element.MouseMove += (_, e) =>
+        {
+            if (pressed is not { } start || e.LeftButton != MouseButtonState.Pressed)
+            {
+                pressed = null;
+                return;
+            }
+
+            var moved = e.GetPosition(element) - start;
+            if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance)
+                return;
+
+            pressed = null;
+            _dragged = doc;
+            try
+            {
+                DragDrop.DoDragDrop(element, new DataObject(TabDragFormat, true), DragDropEffects.Move);
+            }
+            finally
+            {
+                _dragged = null;
+            }
+        };
+
+        void Over(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(TabDragFormat) || _dragged is not { } dragged || !_documents.Contains(dragged))
+                return;
+            e.Handled = true;
+            // Закреплённые и обычные между собой не перемешиваются.
+            e.Effects = dragged.Pinned == doc.Pinned ? DragDropEffects.Move : DragDropEffects.None;
+            if (e.Effects == DragDropEffects.None || dragged == doc)
+                return;
+
+            // До середины соседа — встаём перед ним, дальше — после него.
+            var position = e.GetPosition(element);
+            var after = horizontal ? position.X > element.ActualWidth / 2 : position.Y > element.ActualHeight / 2;
+            var others = _documents.Where(d => d != dragged).ToList();
+            MoveDocument(dragged, others.IndexOf(doc) + (after ? 1 : 0));
+            element.BringIntoView();
+        }
+
+        element.DragEnter += Over;
+        element.DragOver += Over;
+        element.Drop += Over;
     }
 
     private void Clickable(Border element, QueryDocument doc)
@@ -425,7 +535,9 @@ public partial class QueriesView
             if (e.ChangedButton != MouseButton.Middle)
                 return;
             e.Handled = true;
-            CloseDocument(doc);
+            // Закреплённую случайный средний щелчок не закрывает.
+            if (!doc.Pinned)
+                CloseDocument(doc);
         };
         element.MouseEnter += (_, _) => RefreshChrome(doc);
         element.MouseLeave += (_, _) => RefreshChrome(doc);
@@ -455,20 +567,72 @@ public partial class QueriesView
         return close;
     }
 
+    // Булавка: игла вниз.
+    private static readonly Geometry PinGeometry = Geometry.Parse("M4,1.5 H10 M5,1.5 V6.5 L3,9 H11 L9,6.5 V1.5 M7,9 V13.5");
+
+    /// <summary>
+    /// Булавка вкладки, щелчок левой кнопкой закрепляет и открепляет. У закреплённой стоит прямо,
+    /// у обычной лежит набок и приглушена.
+    /// </summary>
+    private Border PinMark(QueryDocument doc)
+    {
+        var icon = new Path
+        {
+            Data = PinGeometry,
+            Width = 14,
+            Height = 15,
+            StrokeThickness = 1.3,
+            StrokeLineJoin = PenLineJoin.Round,
+            RenderTransformOrigin = new Point(0.5, 0.5)
+        };
+        // Прозрачный фон — чтобы щелчок попадал по всему квадрату, а не только по линиям.
+        var pin = new Border
+        {
+            Child = icon,
+            Background = Brushes.Transparent,
+            Padding = new Thickness(2),
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand
+        };
+        pin.MouseEnter += (_, _) => PaintPin(pin, doc.Pinned, hover: true);
+        pin.MouseLeave += (_, _) => PaintPin(pin, doc.Pinned, hover: false);
+        pin.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        pin.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            SetPinned(doc, !doc.Pinned);
+        };
+        return pin;
+    }
+
+    private static void PaintPin(Border pin, bool pinned, bool hover)
+    {
+        var icon = (Path)pin.Child;
+        icon.SetResourceReference(Shape.StrokeProperty, hover ? "FgBrush" : pinned ? "FgInfoBrush" : "FgMutedBrush");
+        icon.Opacity = pinned || hover ? 1 : 0.55;
+        icon.RenderTransform = pinned ? Transform.Identity : new RotateTransform(90);
+        pin.ToolTip = pinned ? "Открепить" : "Закрепить";
+    }
+
     private ContextMenu TabMenu(QueryDocument doc)
     {
+        var pin = new MenuItem();
+        pin.Click += (_, _) => SetPinned(doc, !doc.Pinned);
         var close = new MenuItem { Header = "Закрыть", InputGestureText = "Ctrl+W" };
         var closeOthers = new MenuItem { Header = "Закрыть остальные" };
         var closeSaved = new MenuItem { Header = "Закрыть без изменений" };
         var closeAll = new MenuItem { Header = "Закрыть все" };
         var showInLibrary = new MenuItem { Header = "Показать в библиотеке" };
         close.Click += (_, _) => CloseDocument(doc);
-        closeOthers.Click += (_, _) => CloseDocuments(_documents.Where(d => d != doc));
-        closeSaved.Click += (_, _) => CloseDocuments(_documents.Where(d => !IsModified(d) && !IsBusy(d)));
-        closeAll.Click += (_, _) => CloseDocuments(_documents);
+        closeOthers.Click += (_, _) => CloseDocuments(_documents.Where(d => d != doc && !d.Pinned));
+        closeSaved.Click += (_, _) => CloseDocuments(_documents.Where(d => !d.Pinned && !IsModified(d) && !IsBusy(d)));
+        closeAll.Click += (_, _) => CloseDocuments(_documents.Where(d => !d.Pinned));
         showInLibrary.Click += (_, _) => ActivateDocument(doc);
 
         var menu = new ContextMenu();
+        menu.Items.Add(pin);
+        menu.Items.Add(new Separator());
         menu.Items.Add(close);
         menu.Items.Add(closeOthers);
         menu.Items.Add(closeSaved);
@@ -477,7 +641,9 @@ public partial class QueriesView
         menu.Items.Add(showInLibrary);
         menu.Opened += (_, _) =>
         {
-            closeOthers.IsEnabled = _documents.Count > 1;
+            pin.Header = doc.Pinned ? "Открепить" : "Закрепить";
+            closeOthers.IsEnabled = _documents.Any(d => d != doc && !d.Pinned);
+            closeAll.IsEnabled = _documents.Any(d => !d.Pinned);
             showInLibrary.IsEnabled = doc.Chain is { } chain ? App.Library.FindChain(chain.ChainId) is not null : doc.Saved is not null;
         };
         return menu;
@@ -504,6 +670,8 @@ public partial class QueriesView
                   + (modified ? " · есть несохранённые изменения" : string.Empty)
                   + (running ? " · выполняется" : string.Empty);
 
+        PaintPin(doc.TabPin!, doc.Pinned, doc.TabPin!.IsMouseOver);
+        PaintPin(doc.ExplorerPin!, doc.Pinned, doc.ExplorerPin!.IsMouseOver);
         doc.TabTitle!.Text = label;
         doc.TabTitle.FontStyle = doc.Saved is null && !doc.IsChain ? FontStyles.Italic : FontStyles.Normal;
         doc.TabTitle.SetResourceReference(TextBlock.ForegroundProperty, active ? "FgBrush" : "FgMutedBrush");
@@ -566,10 +734,10 @@ public partial class QueriesView
         {
             if (_documents.Any(d => d.Chain?.ChainId == chainId) || App.Library.FindChain(chainId) is not { } chain)
                 return null;
-            return CreateChainDocument(chain);
+            return CreateChainDocument(chain, pinned: tab.Pinned);
         }
 
-        var doc = new QueryDocument();
+        var doc = new QueryDocument { Pinned = tab.Pinned };
         if (tab.ScriptId is { } id && App.Library.Find(id) is { } script)
         {
             if (_documents.Any(d => d.ScriptId == id))
@@ -608,7 +776,7 @@ public partial class QueriesView
             {
                 // Несохранённую цепочку восстановить нечем: её правки живут только в редакторе.
                 if (App.Library.FindChain(chain.ChainId) is not null)
-                    tabs.Add(new OpenTabState { ChainId = chain.ChainId });
+                    tabs.Add(new OpenTabState { ChainId = chain.ChainId, Pinned = doc.Pinned });
                 continue;
             }
 
@@ -616,6 +784,7 @@ public partial class QueriesView
             tabs.Add(new OpenTabState
             {
                 ScriptId = doc.ScriptId,
+                Pinned = doc.Pinned,
                 Name = doc.Saved is null ? TitleOf(doc) : string.Empty,
                 // Текст храним только если он отличается от библиотеки: иначе берём из библиотеки.
                 Text = doc.Saved is not null && text == doc.Saved.Sql ? null : text,

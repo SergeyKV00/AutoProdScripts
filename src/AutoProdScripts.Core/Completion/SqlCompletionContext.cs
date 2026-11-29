@@ -32,6 +32,8 @@ public sealed record SqlTableRef(string? Database, string? Schema, string Name, 
 /// <param name="Prefix">Уже набранная часть слова (без квалификатора).</param>
 /// <param name="Qualifier">Части имени перед точкой: «p.» → [p], «dbo.» → [dbo], «Db.dbo.» → [Db, dbo].</param>
 /// <param name="UseDatabase">База из последнего «USE имя» выше курсора: подсказки берутся из неё.</param>
+/// <param name="CanAlias">После имени таблицы здесь можно дописать алиас (FROM / JOIN / APPLY).</param>
+/// <param name="UsedAliases">Алиасы и имена таблиц, уже занятые в текущем запросе.</param>
 public sealed record SqlCompletionContext(
     SqlExpect Expect,
     int WordStart,
@@ -41,7 +43,9 @@ public sealed record SqlCompletionContext(
     IReadOnlyList<string> Variables,
     IReadOnlyList<string> TempTables,
     IReadOnlyList<string> CommonTables,
-    string? UseDatabase = null)
+    string? UseDatabase = null,
+    bool CanAlias = false,
+    IReadOnlyList<string>? UsedAliases = null)
 {
     public static SqlCompletionContext Empty(int caret) => new(SqlExpect.None, caret, string.Empty, [], [], [], [], []);
 }
@@ -107,7 +111,97 @@ public static class SqlCompletionAnalyzer
             Distinct(others.Where(t => t.Kind == TokenKind.Word && t.Text.StartsWith('@') && !t.Text.StartsWith("@@", StringComparison.Ordinal) && t.Text.Length > 1)),
             Distinct(others.Where(t => t.Kind == TokenKind.Word && t.Text.StartsWith('#') && t.Text.Length > 1 && !t.Text.StartsWith("##", StringComparison.Ordinal))),
             CommonTables(tokens),
-            UseDatabase(before));
+            UseDatabase(before),
+            expect == SqlExpect.Table && AliasAllowed(before, index) && !AliasFollows(text, tokens, caret),
+            expect == SqlExpect.Table ? UsedAliases(text, others, wordStart) : []);
+    }
+
+    /// <summary>Алиас допустим после FROM, JOIN, APPLY и запятой в FROM; не после INTO, UPDATE и «DELETE FROM».</summary>
+    private static bool AliasAllowed(List<Token> before, int index)
+    {
+        if (index < 0)
+            return false;
+        var previous = before[index];
+        if (previous.Kind == TokenKind.Comma)
+            return true;
+        if (previous.Kind != TokenKind.Word)
+            return false;
+        if (previous.Text.Equals("JOIN", StringComparison.OrdinalIgnoreCase) || previous.Text.Equals("APPLY", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!previous.Text.Equals("FROM", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // «DELETE FROM T t» и «DELETE TOP (10) FROM T t» — синтаксическая ошибка.
+        var i = index - 1;
+        if (i >= 0 && before[i].Kind == TokenKind.Close)
+        {
+            while (i >= 0 && before[i].Kind != TokenKind.Open)
+                i--;
+            i -= 2;
+        }
+
+        return !(i >= 0 && before[i].Kind == TokenKind.Word && before[i].Text.Equals("DELETE", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>За курсором в той же строке уже есть алиас, продолжение имени или скобка.</summary>
+    private static bool AliasFollows(string text, List<Token> tokens, int caret)
+    {
+        if (caret < text.Length && SqlLexer.IsWordChar(text[caret]))
+            return true;
+        var next = tokens.FindIndex(t => t.Start >= caret);
+        if (next < 0 || text.AsSpan(caret, tokens[next].Start - caret).Contains('\n'))
+            return false;
+        var token = tokens[next];
+        return token.Kind is TokenKind.Dot or TokenKind.Open or TokenKind.Bracket or TokenKind.Quoted
+               || token.Kind == TokenKind.Word
+               && (token.Text.Equals("AS", StringComparison.OrdinalIgnoreCase) || !SqlKeywords.IsReserved(token.Text));
+    }
+
+    private static List<string> UsedAliases(string text, List<Token> tokens, int caret) =>
+        StatementTables(text, tokens, caret).Select(t => t.Alias ?? t.Name).ToList();
+
+    /// <summary>Таблицы запроса вокруг позиции, без учёта текста от <paramref name="from"/> до <paramref name="to"/>.</summary>
+    internal static List<SqlTableRef> StatementRefs(string text, int from, int to) =>
+        StatementTables(text, SqlLexer.Lex(text).Where(t => t.End <= from || t.Start >= to).ToList(), from);
+
+    /// <summary>Запрос вокруг курсора ограничен «;», «GO» и пустой строкой.</summary>
+    private static List<SqlTableRef> StatementTables(string text, List<Token> tokens, int caret)
+    {
+        var statement = new List<Token>();
+        var end = 0;
+        foreach (var token in tokens)
+        {
+            var separator = token.Kind == TokenKind.Semicolon
+                            || token.Kind == TokenKind.Word && token.Text.Equals("GO", StringComparison.OrdinalIgnoreCase);
+            var blank = token.Start >= end && IsBlankLineBetween(text, end, token.Start);
+            // Граница перед курсором начинает запрос заново, после курсора — заканчивает его.
+            if (separator || blank)
+            {
+                if (token.Start >= caret)
+                    break;
+                statement.Clear();
+            }
+
+            if (!separator)
+                statement.Add(token);
+            end = token.End;
+        }
+
+        return TableRefs(statement);
+    }
+
+    private static bool IsBlankLineBetween(string text, int from, int to)
+    {
+        var first = text.IndexOf('\n', from, to - from);
+        while (first >= 0)
+        {
+            var next = text.IndexOf('\n', first + 1, to - first - 1);
+            if (next >= 0 && string.IsNullOrWhiteSpace(text[first..next]))
+                return true;
+            first = next;
+        }
+
+        return false;
     }
 
     private static string? UseDatabase(List<Token> before)

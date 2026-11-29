@@ -76,7 +76,7 @@ public sealed class RegionsEditor : UserControl
         return true;
     }
 
-    private void Reload()
+    public void Reload()
     {
         _items = App.Regions.GetAll().ToList();
         _baseline = Snapshot();

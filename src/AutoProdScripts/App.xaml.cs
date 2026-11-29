@@ -1,4 +1,5 @@
 using System.Windows;
+using AutoProdScripts.Core.Completion;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Library;
 using AutoProdScripts.Core.Workspace;
@@ -21,6 +22,11 @@ public partial class App : Application
 
     /// <summary>Открытые вкладки раздела «Запросы» — восстанавливаются после перезапуска.</summary>
     public static OpenTabsStore OpenTabs => _openTabs ??= new OpenTabsStore(Settings.SettingsDirectory);
+
+    private static CompletionAliasStore? _completionAliases;
+
+    /// <summary>Свои алиасы таблиц и сокращения автодополнения.</summary>
+    public static CompletionAliasStore CompletionAliases => _completionAliases ??= new CompletionAliasStore(Settings.SettingsDirectory);
 
     private static ExplorerStateStore? _explorerStates;
 

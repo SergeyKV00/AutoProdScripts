@@ -59,6 +59,13 @@ public partial class ConnectionsEditor : UserControl
         _baseline = Snapshot();
     }
 
+    /// <summary>Перечитать список: подключения изменили вне редактора (импорт).</summary>
+    public void Reload()
+    {
+        ReloadList(null);
+        ShowSelectedOrNew();
+    }
+
     private bool HasUnsavedChanges => Snapshot() != _baseline;
 
     /// <summary>false — пользователь решил остаться и дописать подключение.</summary>

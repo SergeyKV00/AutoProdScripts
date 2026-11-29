@@ -17,13 +17,17 @@ public enum SqlCompletionKind
     Database,
     Variable,
     TempTable,
-    CommonTable
+    CommonTable,
+    Snippet,
+    Join
 }
 
 /// <param name="Text">Что показывается в списке и по чему фильтруется.</param>
 /// <param name="Insert">Что вставляется вместо набранного слова.</param>
 /// <param name="Priority">Больше — выше среди одинаково подходящих.</param>
-public sealed record SqlCompletionItem(string Text, string Insert, SqlCompletionKind Kind, string? Detail = null, int Priority = 0);
+/// <param name="Alias">Алиас таблицы, уже добавленный в <paramref name="Insert"/>.</param>
+public sealed record SqlCompletionItem(
+    string Text, string Insert, SqlCompletionKind Kind, string? Detail = null, int Priority = 0, string? Alias = null);
 
 /// <summary>Схема базы для подсказок. Колонки загружаются по требованию.</summary>
 public interface ISqlSchema
@@ -35,6 +39,9 @@ public interface ISqlSchema
 
     /// <returns>null — колонки ещё не загружены.</returns>
     IReadOnlyList<DbColumnInfo>? ColumnsOf(DbObjectInfo item);
+
+    /// <summary>Внешние ключи базы; null — ещё не загружены.</summary>
+    IReadOnlyList<DbForeignKey>? ForeignKeys => null;
 }
 
 /// <param name="MissingColumns">Объекты, колонки которых нужны, но ещё не загружены: загрузить и спросить снова.</param>
@@ -47,11 +54,13 @@ public static class SqlCompletionEngine
 
     /// <param name="variables">Параметры, известные снаружи (например, общие параметры цепочки).</param>
     /// <param name="tempTables">#таблицы, известные снаружи (результаты предыдущих шагов цепочки).</param>
+    /// <param name="aliases">Свои алиасы таблиц и сокращения пользователя.</param>
     public static SqlCompletionResult Suggest(
         SqlCompletionContext context,
         ISqlSchema? schema,
         IEnumerable<string>? variables = null,
-        IEnumerable<string>? tempTables = null)
+        IEnumerable<string>? tempTables = null,
+        CompletionAliases? aliases = null)
     {
         var items = new List<SqlCompletionItem>();
         var missing = new List<DbObjectInfo>();
@@ -96,11 +105,13 @@ public static class SqlCompletionEngine
 
                 items.AddRange(objects
                     .Where(o => IsTableLike(o) && InSchema(o, q))
-                    .Select(o => ObjectItem(o, qualified: q.Count == 0)));
+                    .Select(o => WithAlias(ObjectItem(o, qualified: q.Count == 0), o, context, aliases)));
                 break;
 
             case SqlExpect.Expression:
                 Expression(context, schema, objects, variables, items, missing);
+                if (q.Count == 0 && !context.Prefix.StartsWith('['))
+                    items.AddRange(Snippets(aliases));
                 break;
         }
 
@@ -110,6 +121,27 @@ public static class SqlCompletionEngine
             .ToList();
         return new SqlCompletionResult(distinct, missing.Distinct().ToList());
     }
+
+    private static SqlCompletionItem WithAlias(
+        SqlCompletionItem item, DbObjectInfo o, SqlCompletionContext context, CompletionAliases? aliases)
+    {
+        // Табличной функции нужны скобки перед алиасом — ей алиас не дописываем.
+        if (!context.CanAlias || o.Kind == DbObjectKind.Function || aliases?.AliasFor(o.Schema, o.Name) is not { } wanted)
+            return item;
+
+        var alias = wanted;
+        for (var n = 2; context.UsedAliases?.Contains(alias, StringComparer.OrdinalIgnoreCase) == true; n++)
+            alias = wanted + n;
+        return item with { Insert = item.Insert + " " + alias, Detail = $"{item.Detail} → {alias}", Alias = alias };
+    }
+
+    private static IEnumerable<SqlCompletionItem> Snippets(CompletionAliases? aliases) =>
+        (aliases?.Snippets ?? []).Select(s => new SqlCompletionItem(
+            s.Shortcut,
+            s.Text,
+            SqlCompletionKind.Snippet,
+            string.IsNullOrWhiteSpace(s.Description) ? s.Text.Trim().Split('\n')[0].Trim() : s.Description.Trim(),
+            2));
 
     private static void Expression(
         SqlCompletionContext context,

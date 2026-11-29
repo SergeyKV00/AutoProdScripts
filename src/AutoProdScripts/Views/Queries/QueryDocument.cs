@@ -35,6 +35,9 @@ internal sealed class QueryDocument
 
     public int CaretOffset { get; set; }
 
+    /// <summary>Закреплённая вкладка стоит перед остальными и не закрывается вместе с ними.</summary>
+    public bool Pinned { get; set; }
+
     /// <summary>Строки параметров переживают временное исчезновение переменной из текста.</summary>
     public Dictionary<string, ParameterRow> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -57,6 +60,10 @@ internal sealed class QueryDocument
     public Border? Tab { get; set; }
     public TextBlock? TabTitle { get; set; }
     public TextBlock? TabDirty { get; set; }
+    public TextBlock? TabClose { get; set; }
+    public Border? TabPin { get; set; }
+    public TextBlock? ExplorerClose { get; set; }
+    public Border? ExplorerPin { get; set; }
     public Border? ExplorerRow { get; set; }
     public TextBlock? ExplorerTitle { get; set; }
     public TextBlock? ExplorerDirty { get; set; }

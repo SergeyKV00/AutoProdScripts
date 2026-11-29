@@ -211,7 +211,6 @@ public partial class LibraryPanel : UserControl
     private void Filter_Changed(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!_loading)
             Rebuild();
     }

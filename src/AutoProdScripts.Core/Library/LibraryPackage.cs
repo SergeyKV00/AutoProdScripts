@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using AutoProdScripts.Core.Completion;
 using System.Text.RegularExpressions;
 using AutoProdScripts.Core.Sql;
 
@@ -18,6 +20,20 @@ public sealed class LibraryPackage
     public int Version { get; set; } = CurrentVersion;
     public List<LibraryScript> Scripts { get; set; } = new();
     public List<LibraryChain> Chains { get; set; } = new();
+
+    // Разделы «Мастера импорта»; в файлах только с библиотекой их нет.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SharedConnection>? Connections { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SharedRegion>? Regions { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CompletionAliases? Completion { get; set; }
+
+    /// <summary>Шаблоны Auto PR и ссылок: их состав знает приложение.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Templates { get; set; }
 
     public IEnumerable<LibraryItem> Items => Scripts.Cast<LibraryItem>().Concat(Chains);
 
@@ -156,6 +172,7 @@ public static partial class LibraryExchange
             throw new InvalidDataException("Файл повреждён: в нём повторяются записи.");
 
         Strip(package);
+        SettingsExchange.Check(package);
         return package;
     }
 

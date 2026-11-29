@@ -740,7 +740,6 @@ public partial class DbExplorerPanel : UserControl
 
     private void Search_Changed(object sender, TextChangedEventArgs e)
     {
-        SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         ApplySearch();
     }
 
