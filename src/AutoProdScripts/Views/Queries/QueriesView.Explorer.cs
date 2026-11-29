@@ -33,6 +33,7 @@ public partial class QueriesView
         Explorer.Initialize(_explorerState);
 
         LayoutExplorer();
+        InitializeLogs();
 
         App.Connections.Changed += () => _databaseLists.Clear();
         Editor.PreviewKeyDown += (_, e) =>
@@ -62,7 +63,7 @@ public partial class QueriesView
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            App.Log.Warn("Не удалось сохранить состояние Explorer.");
+            QueryLog.Warn("Не удалось сохранить состояние Explorer.");
         }
     }
 
@@ -425,6 +426,7 @@ public partial class QueriesView
         if (name == doc.Database)
             return;
         doc.Database = name;
+        QueryLog.Action($"«{TitleOf(doc)}»: база вкладки — {(name.Length > 0 ? name : "из подключения")}.");
         UpdateBadge();
         CheckScript();
         RefreshChrome(doc);

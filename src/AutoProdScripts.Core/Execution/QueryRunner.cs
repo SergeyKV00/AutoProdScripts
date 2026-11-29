@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
+using AutoProdScripts.Core.Diagnostics;
 using AutoProdScripts.Core.Sql;
 using Microsoft.Data.SqlClient;
 
@@ -87,23 +88,34 @@ public static partial class QueryRunner
         // Пул выключен: временные таблицы и настройки сессии не должны переживать запуск.
         var connectionString = new SqlConnectionStringBuilder(request.ConnectionString) { Pooling = false }.ConnectionString;
 
+        // В журнал — только служебные шаги: ни текста запроса, ни значений, ни сообщений сервера о нём.
+        var log = ActivityLog.Shared;
+        var target = ActivityLog.Target(connectionString);
+
         try
         {
             await using var connection = new SqlConnection(connectionString);
             connection.InfoMessage += (_, e) => messages.Add(e.Message);
             await connection.OpenAsync(cancellationToken);
+            log.SystemQuery($"Соединение открыто ({target}), {ActivityLog.Duration(watch)}");
 
             await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
                 IsolationLevel.ReadCommitted, cancellationToken);
+            log.SystemQuery($"Транзакция начата ({target})", "BEGIN TRANSACTION -- READ COMMITTED");
             try
             {
                 foreach (var table in request.InputTables)
                     await LoadTableAsync(connection, transaction, table, request.CommandTimeoutSeconds, cancellationToken);
 
+                var number = 0;
                 foreach (var batch in analysis.Batches)
                 {
+                    var batchWatch = Stopwatch.StartNew();
+                    var before = resultSets.Count;
                     var truncated = await RunBatchAsync(
                         connection, transaction, batch, values, request, resultSets, cancellationToken);
+                    log.SystemQuery($"Пакет {++number} из {analysis.Batches.Count} ({target}): наборов {resultSets.Count - before}, "
+                                    + $"строк {resultSets.Skip(before).Sum(s => s.Rows.Count)}, {ActivityLog.Duration(batchWatch)}");
                     if (truncated)
                     {
                         messages.Add($"Достигнут лимит {request.MaxRows} строк: выполнение остановлено, остальные результаты не получены.");
@@ -114,10 +126,12 @@ public static partial class QueryRunner
             finally
             {
                 await RollbackAsync(transaction);
+                log.SystemQuery($"Транзакция откатана ({target})", "ROLLBACK TRANSACTION");
             }
         }
         catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is SqlException or InvalidOperationException)
         {
+            log.SystemQuery($"Выполнение отменено ({target})", level: ActivityLevel.Warning);
             throw new OperationCanceledException(cancellationToken);
         }
         catch (SqlException ex)
@@ -125,6 +139,8 @@ public static partial class QueryRunner
             error = ex.Number == -2
                 ? $"Превышен таймаут ({request.CommandTimeoutSeconds} с)."
                 : $"Ошибка SQL {ex.Number}, строка {ex.LineNumber}: {ex.Message}";
+            // Текст ошибки может содержать данные из таблиц — в журнал только номер.
+            log.SystemQuery($"Ошибка SQL {ex.Number} ({target}), строка {ex.LineNumber}", level: ActivityLevel.Error);
         }
 
         return new QueryResult(resultSets, messages, error, watch.Elapsed);
@@ -179,6 +195,7 @@ public static partial class QueryRunner
         for (var i = 0; i < table.Columns.Count; i++)
             copy.ColumnMappings.Add(i, i);
         await copy.WriteToServerAsync(data, cancellationToken);
+        ActivityLog.Shared.SystemQuery($"Временная таблица {table.Name}: колонок {table.Columns.Count}, передано строк {table.Rows.Count}");
     }
 
     private static async Task<bool> RunBatchAsync(

@@ -34,6 +34,12 @@ public sealed class ExplorerState
     public double LibraryShare { get; set; } = DefaultLibraryShare;
     public bool HideSystemObjects { get; set; } = true;
 
+    public const double DefaultLogsHeight = 180;
+
+    /// <summary>Панель логов внизу раздела «Запросы».</summary>
+    public bool LogsVisible { get; set; }
+    public double LogsHeight { get; set; } = DefaultLogsHeight;
+
     /// <summary>Не показывать базы, к которым у логина нет доступа (кроме базы самого подключения).</summary>
     public bool HideUnavailableDatabases { get; set; } = true;
 
@@ -99,6 +105,8 @@ public sealed class ExplorerStateStore
             HiddenSections = NormalizeHidden(state.HiddenSections),
             LibraryShare = double.IsFinite(state.LibraryShare) ? Math.Clamp(state.LibraryShare, 0.1, 0.9) : ExplorerState.DefaultLibraryShare,
             HideSystemObjects = state.HideSystemObjects,
+            LogsVisible = state.LogsVisible,
+            LogsHeight = double.IsFinite(state.LogsHeight) ? Math.Clamp(state.LogsHeight, 80, 800) : ExplorerState.DefaultLogsHeight,
             HideUnavailableDatabases = state.HideUnavailableDatabases,
             HideDatabaseConnections = state.HideDatabaseConnections,
             HiddenKinds = (state.HiddenKinds ?? new()).Where(Enum.IsDefined).Distinct().ToList(),

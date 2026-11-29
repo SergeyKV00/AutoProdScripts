@@ -620,12 +620,12 @@ public partial class DbExplorerPanel : UserControl
             var connectionString = ConnectionString(id, null);
             await Task.Run(() => ConnectionTester.TestAsync(connectionString, default));
             SetState(id, ConnectionState.Connected);
-            App.Log.Info($"Explorer: подключено «{Profile(id)?.Name}».");
+            QueryLog.Info($"Explorer: подключено «{Profile(id)?.Name}».");
         }
         catch (Exception ex)
         {
             SetState(id, ConnectionState.Failed, ex.Message);
-            App.Log.Warn($"Explorer: не удалось подключиться к «{Profile(id)?.Name}».");
+            QueryLog.Warn($"Explorer: не удалось подключиться к «{Profile(id)?.Name}».");
             if (rethrow)
                 throw;
         }
@@ -633,6 +633,7 @@ public partial class DbExplorerPanel : UserControl
 
     internal void Disconnect(Guid id)
     {
+        QueryLog.Action($"Explorer: отключение от «{Profile(id)?.Name}».");
         ForgetCache(ConnectionKey(id));
         SetState(id, ConnectionState.Disconnected);
         if (_views.TryGetValue(ConnectionKey(id), out var view) && view.Tag is ExplorerNode node)

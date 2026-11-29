@@ -48,6 +48,7 @@ public partial class QueriesView : UserControl
             ApplyHighlighting();
             ThemeService.ThemeChanged += ApplyHighlighting;
             App.Connections.Changed += ReloadConnections;
+            App.Connections.Changed += () => QueryLog.Action("Список подключений изменён.");
             App.Connections.Changed += () =>
             {
                 foreach (var chain in OpenChains)
@@ -136,6 +137,7 @@ public partial class QueriesView : UserControl
             doc.ConnectionId = SelectedConnection?.Id;
             // База другого сервера здесь не имеет смысла.
             doc.Database = string.Empty;
+            QueryLog.Action($"«{TitleOf(doc)}»: подключение — {(doc.Regional ? RegionTargets.Title : SelectedConnection?.Name ?? "не выбрано")}.");
             UpdateDatabaseControls(doc);
             Explorer.SetActiveConnection(doc.Regional ? null : doc.ConnectionId, EffectiveDatabase(doc));
             RefreshChrome(doc);
@@ -304,6 +306,7 @@ public partial class QueriesView : UserControl
         var analysis = ReadOnlyValidator.Analyze(sql);
         if (!analysis.IsAllowed)
         {
+            QueryLog.Action($"«{TitleOf(doc)}»: запуск отклонён проверкой «только чтение».");
             results.ShowFailure("Скрипт не выполнен: он не прошёл проверку «только чтение»."
                         + Environment.NewLine + string.Join(Environment.NewLine, analysis.Violations));
             return;
@@ -348,25 +351,25 @@ public partial class QueriesView : UserControl
             };
 
             // Ни текст запроса, ни значения параметров в лог не пишем.
-            App.Log.Info($"Запрос: подключение «{profile.Name}».");
+            QueryLog.Info($"Запрос: подключение «{profile.Name}».");
             var result = await Task.Run(() => QueryRunner.RunAsync(request, source.Token));
             ShowResult(results, result, selection);
             if (scriptId is { } id)
                 MarkRun(id);
-            App.Log.Info(result.Success
+            QueryLog.Info(result.Success
                 ? $"Запрос выполнен за {ResultsPanel.Seconds(result.Elapsed)}."
                 : $"Запрос завершился ошибкой за {ResultsPanel.Seconds(result.Elapsed)}.");
         }
         catch (OperationCanceledException)
         {
             results.ShowFailure("Выполнение отменено.");
-            App.Log.Info("Запрос отменён.");
+            QueryLog.Info("Запрос отменён.");
         }
         catch (Exception ex)
         {
             // Любой сбой запуска показываем в «Сообщениях», а не роняем приложение.
             results.ShowFailure(ex.Message);
-            App.Log.Warn("Запрос не выполнен.");
+            QueryLog.Warn("Запрос не выполнен.");
         }
         finally
         {
@@ -394,7 +397,11 @@ public partial class QueriesView : UserControl
         RegionControls.IsEnabled = !busy;
     }
 
-    private void Cancel_Click(object sender, RoutedEventArgs e) => _active?.Running?.Cancel();
+    private void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        QueryLog.Action("Нажата «Отмена».");
+        _active?.Running?.Cancel();
+    }
 
     private static void ShowResult(ResultsPanel results, QueryResult result, bool selection)
     {
@@ -426,6 +433,7 @@ public partial class QueriesView : UserControl
         {
             var doc = CreateDraft(File.ReadAllText(dialog.FileName), Path.GetFileNameWithoutExtension(dialog.FileName));
             ActivateDocument(doc);
+            QueryLog.Action($"Открыт файл {Path.GetFileName(dialog.FileName)}.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

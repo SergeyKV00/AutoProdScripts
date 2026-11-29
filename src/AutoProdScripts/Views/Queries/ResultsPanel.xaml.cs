@@ -300,6 +300,7 @@ public partial class ResultsPanel : UserControl
         try
         {
             File.WriteAllText(dialog.FileName, ResultFormatter.ToCsv(current.Set), new UTF8Encoding(true));
+            QueryLog.Action($"Экспорт в CSV: строк {current.Set.Rows.Count}.");
             SummaryText.Text = current.Set.Truncated
                 ? "Сохранено. В файле только строки в пределах лимита."
                 : "Сохранено в CSV.";

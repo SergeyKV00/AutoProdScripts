@@ -314,8 +314,11 @@ public partial class DbExplorerPanel
         Open(node, (export ? "Экспорт " : "Данные ") + item.DisplayName, sql, run: true, exportAfter: export);
     }
 
-    private void Open(ExplorerNode node, string title, string sql, bool run = false, bool exportAfter = false) =>
+    private void Open(ExplorerNode node, string title, string sql, bool run = false, bool exportAfter = false)
+    {
+        QueryLog.Action($"Explorer: открыт SQL «{title}».");
         OpenSqlRequested?.Invoke(new OpenSqlRequest(node.ConnectionId, node.Database, title, sql, run, exportAfter));
+    }
 
     private async Task ShowDefinitionAsync(ExplorerNode node)
     {

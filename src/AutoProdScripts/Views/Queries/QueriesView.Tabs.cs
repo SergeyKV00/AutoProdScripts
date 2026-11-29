@@ -211,6 +211,7 @@ public partial class QueriesView
     {
         if (_active is { IsChain: false } previous && previous != doc)
             previous.CaretOffset = Editor.CaretOffset;
+        var changed = _active != doc;
         _active = doc;
         ShowArea(doc);
 
@@ -238,6 +239,8 @@ public partial class QueriesView
         Explorer.SetActiveConnection(doc.IsChain || doc.Regional ? null : doc.ConnectionId, doc.IsChain ? null : EffectiveDatabase(doc));
         RefreshChrome();
         ScheduleSessionSave();
+        if (changed)
+            QueryLog.Action($"Вкладка: «{TitleOf(doc)}».");
         if (!doc.IsChain && IsLoaded)
             Dispatcher.BeginInvoke(() => Editor.Focus(), DispatcherPriority.Input);
     }
@@ -292,6 +295,7 @@ public partial class QueriesView
                 return false;
         }
 
+        QueryLog.Action($"Вкладка закрыта: «{TitleOf(doc)}».");
         var index = _documents.IndexOf(doc);
         _documents.Remove(doc);
         TabStrip.Children.Remove(doc.Tab);
@@ -648,7 +652,7 @@ public partial class QueriesView
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             if (!_sessionWarned)
-                App.Log.Warn("Не удалось сохранить список открытых вкладок.");
+                QueryLog.Warn("Не удалось сохранить список открытых вкладок.");
             _sessionWarned = true;
         }
     }

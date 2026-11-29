@@ -59,6 +59,7 @@ public partial class QueriesView
                 open.Open(chain);
         }
         RefreshChrome();
+        QueryLog.Action($"Импорт: добавлено {result.Added}, обновлено {result.Updated}, пропущено {result.Skipped}.");
 
         var broken = App.Library.GetChains()
             .Where(c => c.Steps.Any(s => s.Inline is null && App.Library.Find(s.ScriptId) is null))
@@ -139,6 +140,7 @@ public partial class QueriesView
             return;
         }
 
+        QueryLog.Action($"Цепочка удалена: «{chain.Name}».");
         // Вкладка удалённой цепочки закрывается: несохранённой копии цепочки нет.
         if (_documents.FirstOrDefault(d => d.Chain is { IsBusy: false } c && c.ChainId == id) is { } open)
         {
@@ -223,6 +225,8 @@ public partial class QueriesView
         if (doc.IsChain)
         {
             var saved = doc.Chain!.Save();
+            if (saved)
+                QueryLog.Action($"Цепочка сохранена: «{TitleOf(doc)}».");
             RefreshChrome();
             SelectInLibrary();
             ScheduleSessionSave();
@@ -248,6 +252,7 @@ public partial class QueriesView
         }
 
         doc.Results.Summary = "Скрипт сохранён.";
+        QueryLog.Action($"Скрипт сохранён: «{TitleOf(doc)}».");
         UpdateHeader();
         ScheduleSessionSave();
         return true;
@@ -291,6 +296,7 @@ public partial class QueriesView
         ApplyMetadata(doc, saved);
         SelectInLibrary();
         doc.Results.Summary = "Скрипт сохранён в библиотеке.";
+        QueryLog.Action($"Скрипт добавлен в библиотеку: «{saved.Name}».");
         UpdateHeader();
         ScheduleSessionSave();
         return true;
@@ -368,6 +374,7 @@ public partial class QueriesView
             return;
         }
 
+        QueryLog.Action($"Скрипт удалён: «{script.Name}».");
         foreach (var chain in OpenChains)
             chain.Reload();
     }
@@ -380,7 +387,7 @@ public partial class QueriesView
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            App.Log.Warn("Не удалось записать дату запуска скрипта.");
+            QueryLog.Warn("Не удалось записать дату запуска скрипта.");
         }
     }
 

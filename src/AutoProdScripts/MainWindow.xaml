@@ -50,7 +50,7 @@
         <MenuItem Header="Create PR…" Click="CreatePr_Click"/>
         <MenuItem Header="Auto Pull Request" Click="AutoPr_Click"/>
       </MenuItem>
-      <MenuItem Header="Вид">
+      <MenuItem Header="Вид" SubmenuOpened="ViewMenu_SubmenuOpened">
         <MenuItem Header="Цветовая схема">
           <MenuItem x:Name="ThemeDarkItem" Header="Тёмная" IsCheckable="True" Click="ThemeDark_Click"/>
           <MenuItem x:Name="ThemeLightItem" Header="Светлая" IsCheckable="True" Click="ThemeLight_Click"/>
@@ -61,6 +61,8 @@
                   SubmenuOpened="QueriesExplorer_SubmenuOpened">
           <MenuItem Header="…"/>
         </MenuItem>
+        <MenuItem x:Name="QueriesLogsItem" Header="Панель логов" IsCheckable="True" InputGestureText="Ctrl+J"
+                  Click="QueriesLogs_Click" Visibility="Collapsed"/>
       </MenuItem>
     </Menu>
     </DockPanel>

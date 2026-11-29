@@ -101,7 +101,18 @@
     <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
                   ResizeDirection="Columns" Background="{DynamicResource BorderBrush}"/>
 
-    <DockPanel Grid.Column="2">
+    <!-- Рабочая часть и под ней, в самом низу, панель логов (QueriesView.Logs). -->
+    <Grid x:Name="WorkArea" Grid.Column="2">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="*" MinHeight="260"/>
+      <RowDefinition Height="0"/>
+      <RowDefinition Height="0"/>
+    </Grid.RowDefinitions>
+    <GridSplitter x:Name="LogsSplitter" Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Visibility="Collapsed"
+                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"
+                  Background="{DynamicResource BorderBrush}" DragCompleted="LogsSplitter_DragCompleted"/>
+    <queries:LogPanel x:Name="Logs" Grid.Row="2" Visibility="Collapsed"/>
+    <DockPanel Grid.Row="0">
       <!-- Строки над редактором: файл, затем подключение и запуск; ниже вкладки.
            У вкладки цепочки в эти же строки ставятся её кнопки (ChainView.FileBar / RunBar). -->
       <Border x:Name="ScriptHeader" DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" Padding="8,6"
@@ -234,5 +245,6 @@
         </Grid>
       </Grid>
     </DockPanel>
+    </Grid>
   </Grid>
 </UserControl>

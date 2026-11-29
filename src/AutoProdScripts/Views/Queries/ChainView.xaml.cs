@@ -792,23 +792,23 @@ public partial class ChainView : UserControl
         try
         {
             // Названия параметров, значения и тексты запросов в лог не пишем.
-            App.Log.Info($"Цепочка: запуск, шагов {plan.Steps.Count}.");
+            QueryLog.Info($"Цепочка: запуск, шагов {plan.Steps.Count}.");
             var progress = new Progress<ChainStepResult>(result => Results.Summary = $"Выполнен шаг {result.Index + 1}…");
             done.AddRange(await Task.Run(() => ChainRunner.RunAsync(request, progress, source.Token)));
             ShowResults(done, profiles, watch.Elapsed);
-            App.Log.Info($"Цепочка завершена за {ResultsPanel.Seconds(watch.Elapsed)}.");
+            QueryLog.Info($"Цепочка завершена за {ResultsPanel.Seconds(watch.Elapsed)}.");
             MarkRun();
         }
         catch (OperationCanceledException)
         {
             Results.ShowFailure("Выполнение отменено.");
-            App.Log.Info("Цепочка отменена.");
+            QueryLog.Info("Цепочка отменена.");
         }
         catch (Exception ex)
         {
             // Любой сбой запуска показываем в «Сообщениях», а не роняем приложение.
             Results.ShowFailure(ex.Message);
-            App.Log.Warn("Цепочка не выполнена.");
+            QueryLog.Warn("Цепочка не выполнена.");
         }
         finally
         {
@@ -865,7 +865,7 @@ public partial class ChainView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            App.Log.Warn("Не удалось записать дату запуска цепочки.");
+            QueryLog.Warn("Не удалось записать дату запуска цепочки.");
         }
     }
 

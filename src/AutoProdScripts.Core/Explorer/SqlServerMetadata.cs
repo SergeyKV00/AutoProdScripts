@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Text;
 using AutoProdScripts.Core.Connections;
+using AutoProdScripts.Core.Diagnostics;
 using Microsoft.Data.SqlClient;
 
 namespace AutoProdScripts.Core.Explorer;
@@ -431,6 +433,33 @@ public sealed class SqlServerMetadata : IDbMetadataProvider
     /// <summary>Один каталожный SELECT. Имя объекта — только параметром, не подстановкой в текст.</summary>
     private static async Task<IReadOnlyList<T>> ReadAsync<T>(string connectionString, string sql, string? name,
         Func<SqlDataReader, T> map, CancellationToken cancellationToken, params (string Name, object Value)[] extra)
+    {
+        var watch = Stopwatch.StartNew();
+        var target = ActivityLog.Target(connectionString);
+        // Значения здесь — только имена объектов каталога, не данные пользователя.
+        var details = new StringBuilder(sql.TrimEnd());
+        if (name is not null)
+            details.Append("\n-- @name = ").Append(name);
+        foreach (var (parameterName, value) in extra)
+            details.Append("\n-- ").Append(parameterName).Append(" = ").Append(value is DBNull ? "NULL" : value);
+        try
+        {
+            var rows = await QueryAsync(connectionString, sql, name, map, cancellationToken, extra);
+            ActivityLog.Shared.SystemQuery($"Каталог ({target}): строк {rows.Count}, {ActivityLog.Duration(watch)}", details.ToString());
+            return rows;
+        }
+        catch (Exception ex)
+        {
+            var cancelled = cancellationToken.IsCancellationRequested;
+            ActivityLog.Shared.SystemQuery(
+                $"Каталог ({target}): {(cancelled ? "отменён" : "ошибка — " + ex.Message)}", details.ToString(),
+                cancelled ? ActivityLevel.Warning : ActivityLevel.Error);
+            throw;
+        }
+    }
+
+    private static async Task<IReadOnlyList<T>> QueryAsync<T>(string connectionString, string sql, string? name,
+        Func<SqlDataReader, T> map, CancellationToken cancellationToken, (string Name, object Value)[] extra)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);

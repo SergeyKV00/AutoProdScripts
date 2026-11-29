@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using AutoProdScripts.Core.Diagnostics;
 using Microsoft.Data.SqlClient;
 
 namespace AutoProdScripts.Core.Connections;
@@ -15,6 +17,23 @@ public static class ConnectionTester
         """;
 
     public static async Task<ConnectionTestResult> TestAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        var watch = Stopwatch.StartNew();
+        var target = ActivityLog.Target(connectionString);
+        try
+        {
+            var result = await QueryAsync(connectionString, cancellationToken);
+            ActivityLog.Shared.SystemQuery($"Проверка подключения ({target}): успешно, {ActivityLog.Duration(watch)}", Query);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            ActivityLog.Shared.SystemQuery($"Проверка подключения ({target}): не удалась — {ex.Message}", Query, ActivityLevel.Error);
+            throw;
+        }
+    }
+
+    private static async Task<ConnectionTestResult> QueryAsync(string connectionString, CancellationToken cancellationToken)
     {
         var builder = new SqlConnectionStringBuilder(connectionString) { Pooling = false };
         await using var connection = new SqlConnection(builder.ConnectionString);

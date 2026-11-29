@@ -105,23 +105,23 @@ public partial class QueriesView
                     results.Summary = $"Выполняется по регионам: {++done} из {codes.Count}…";
             });
 
-            App.Log.Info($"Запрос по регионам: {codes.Count}.");
+            QueryLog.Info($"Запрос по регионам: {codes.Count}.");
             var outcomes = await RegionRunner.RunAsync(targets, sql, parameters, maxRows, progress, source.Token);
             doc.Running = null;
             ShowRegionResults(results, outcomes, selection, watch.Elapsed);
-            App.Log.Info($"Запрос по регионам завершён за {ResultsPanel.Seconds(watch.Elapsed)}, с ошибкой: {outcomes.Count(o => !o.Success)}.");
+            QueryLog.Info($"Запрос по регионам завершён за {ResultsPanel.Seconds(watch.Elapsed)}, с ошибкой: {outcomes.Count(o => !o.Success)}.");
             if (scriptId is { } id)
                 MarkRun(id);
         }
         catch (OperationCanceledException)
         {
             results.ShowFailure("Выполнение отменено.");
-            App.Log.Info("Запрос отменён.");
+            QueryLog.Info("Запрос отменён.");
         }
         catch (Exception ex)
         {
             results.ShowFailure(ex.Message);
-            App.Log.Warn("Запрос по регионам не выполнен.");
+            QueryLog.Warn("Запрос по регионам не выполнен.");
         }
         finally
         {

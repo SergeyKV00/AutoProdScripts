@@ -75,6 +75,7 @@ public partial class LibraryPanel
         try
         {
             File.WriteAllText(dialog.FileName, LibraryExchange.Serialize(package), new UTF8Encoding(false));
+            QueryLog.Action($"Библиотека экспортирована в файл {Path.GetFileName(dialog.FileName)}.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

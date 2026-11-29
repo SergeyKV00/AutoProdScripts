@@ -1,0 +1,60 @@
+<UserControl x:Class="AutoProdScripts.Views.Queries.LogPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <DockPanel Background="{DynamicResource PanelBrush}">
+    <Border DockPanel.Dock="Top" Background="{DynamicResource SectionHeaderBrush}"
+            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,1" Padding="8,1,4,1">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button Content="Копировать" Click="Copy_Click" Margin="0" Padding="8,2" Style="{StaticResource ToolbarButton}"
+                  ToolTip="Выбранные записи или весь список"/>
+          <Button Content="Очистить" Click="Clear_Click" Margin="0" Padding="8,2" Style="{StaticResource ToolbarButton}"/>
+          <Button Content="×" Click="Close_Click" Margin="0" Padding="8,2" Style="{StaticResource ToolbarButton}"
+                  ToolTip="Скрыть панель логов (Ctrl+J)"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="ЛОГИ" FontWeight="SemiBold" VerticalAlignment="Center"
+                     Foreground="{DynamicResource FgMutedBrush}"/>
+          <CheckBox x:Name="ActionsBox" Content="Действия" IsChecked="True" Margin="16,0,0,0"
+                    VerticalAlignment="Center" Click="Filter_Click"/>
+          <CheckBox x:Name="SystemBox" Content="Системные запросы" IsChecked="True" Margin="12,0,0,0"
+                    VerticalAlignment="Center" Click="Filter_Click"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="3*" MinWidth="200"/>
+        <ColumnDefinition Width="6"/>
+        <ColumnDefinition Width="2*" MinWidth="120"/>
+      </Grid.ColumnDefinitions>
+      <ListBox x:Name="EntriesList" Grid.Column="0" SelectionMode="Extended" FontFamily="Consolas" FontSize="12"
+               Background="{DynamicResource BgBrush}" SelectionChanged="Entries_SelectionChanged"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding Line}" TextTrimming="CharacterEllipsis">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Level}" Value="Warning">
+                      <Setter Property="Foreground" Value="{DynamicResource WarnBrush}"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Level}" Value="Error">
+                      <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
+                    ResizeDirection="Columns" Background="{DynamicResource BorderBrush}"/>
+      <TextBox x:Name="DetailsBox" Grid.Column="2" IsReadOnly="True" BorderThickness="0" FontFamily="Consolas" FontSize="12"
+               TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{DynamicResource BgBrush}"/>
+    </Grid>
+  </DockPanel>
+</UserControl>
