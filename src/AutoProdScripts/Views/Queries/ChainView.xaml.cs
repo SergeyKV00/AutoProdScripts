@@ -29,6 +29,7 @@ public partial class ChainView : UserControl
         // Строки кнопок живут в общих строках раздела: здесь их только создаём.
         Bars.Children.Clear();
         InitializeStepEditor();
+        RegionBox.SelectionChanged += () => _regionCode = RegionBox.Selected.FirstOrDefault();
         Links.OpenRequested += id => LinkOpenRequested?.Invoke(id);
         Links.TitleChanged += title => LinksTab.Header = title;
     }
@@ -542,25 +543,9 @@ public partial class ChainView : UserControl
     {
         var needed = plan.Steps.Any(s => s.Step.EffectiveRegionDatabase(s.Script).Length > 0);
         RegionPanel.Visibility = needed ? Visibility.Visible : Visibility.Collapsed;
-        var wasLoading = _loading;
-        _loading = true;
-        RegionBox.Items.Clear();
-        foreach (var region in App.Regions.GetAll())
-        {
-            var item = new ComboBoxItem { Content = new TextBlock { Text = region.Title }, Tag = region.Code };
-            RegionBox.Items.Add(item);
-            if (region.Code == _regionCode)
-                RegionBox.SelectedItem = item;
-        }
-
-        _loading = wasLoading;
-    }
-
-    private void Region_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        e.Handled = true;
-        if (!_loading)
-            _regionCode = (RegionBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        // Reload и SetSelected событие выбора не вызывают.
+        RegionBox.SetSelected(_regionCode is null ? [] : [_regionCode]);
+        RegionBox.Reload();
     }
 
     private FrameworkElement CommonEditor(ScriptParameter parameter, bool optional)

@@ -16,6 +16,9 @@ public sealed class AppSettings
 
     /// <summary>Раздел, открытый пользователем последним; null — ещё не выбирали.</summary>
     public bool? LastSectionQueries { get; set; }
+
+    /// <summary>Несколько результатов запроса — друг под другом, а не вкладками.</summary>
+    public bool StackedResults { get; set; }
     public AzureAuthMode AuthMode { get; set; } = AzureAuthMode.Pat;
     public List<SavedReviewer> SavedReviewers { get; set; } = new();
 

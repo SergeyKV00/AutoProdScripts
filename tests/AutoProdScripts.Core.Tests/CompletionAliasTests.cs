@@ -79,6 +79,76 @@ public sealed class CompletionAliasTests
         Assert.Equal("Visits", Insert("SELECT * FROM Vis|", "Visits"));
     }
 
+    private sealed class AutoSchema : ISqlSchema
+    {
+        public IReadOnlyList<string> Databases => [];
+
+        public IReadOnlyList<DbObjectInfo> Objects { get; } =
+        [
+            new(DbObjectKind.Table, "StructuralUnitSettingValues", "dbo"),
+            new(DbObjectKind.View, "hcPersonal", "dbo"),
+            new(DbObjectKind.Table, "OrderNotes", "dbo"),
+            new(DbObjectKind.Function, "VisitList", "dbo", "табличная")
+        ];
+
+        public IReadOnlyList<DbColumnInfo>? ColumnsOf(DbObjectInfo item) => [];
+    }
+
+    private static string AutoInsert(string textWithCaret, string table, CompletionAliases? aliases = null)
+    {
+        var caret = textWithCaret.IndexOf('|');
+        var context = SqlCompletionAnalyzer.Analyze(textWithCaret.Remove(caret, 1), caret);
+        return SqlCompletionEngine.Suggest(context, new AutoSchema(), aliases: aliases ?? new CompletionAliases())
+            .Items.Single(i => i.Text == table).Insert;
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM |", "StructuralUnitSettingValues", "StructuralUnitSettingValues susv")]
+    [InlineData("SELECT * FROM x JOIN |", "hcPersonal", "hcPersonal hp")]
+    [InlineData("SELECT * FROM hcPersonal hp JOIN |", "hcPersonal", "hcPersonal hp2")]
+    // «on» — служебное слово.
+    [InlineData("SELECT * FROM |", "OrderNotes", "OrderNotes on2")]
+    [InlineData("SELECT * FROM |", "VisitList", "VisitList")]
+    [InlineData("UPDATE |", "hcPersonal", "hcPersonal")]
+    [InlineData("INSERT INTO |", "hcPersonal", "hcPersonal")]
+    [InlineData("DELETE FROM |", "hcPersonal", "hcPersonal")]
+    public void AutoAliasFromInitials(string text, string table, string expected) =>
+        Assert.Equal(expected, AutoInsert(text, table));
+
+    [Fact]
+    public void OwnAliasWinsAndAutoAliasCanBeTurnedOff()
+    {
+        var aliases = new CompletionAliases { Tables = [new() { Table = "hcPersonal", Alias = "p" }] };
+        Assert.Equal("hcPersonal p", AutoInsert("SELECT * FROM |", "hcPersonal", aliases));
+
+        aliases.AutoAlias = false;
+        Assert.Equal("hcPersonal p", AutoInsert("SELECT * FROM |", "hcPersonal", aliases));
+        Assert.Equal("StructuralUnitSettingValues", AutoInsert("SELECT * FROM |", "StructuralUnitSettingValues", aliases));
+    }
+
+    [Fact]
+    public void AutoAliasSettingSurvivesSaveAndImport()
+    {
+        var directory = Directory.CreateTempSubdirectory("apsq-alias-").FullName;
+        try
+        {
+            // В файле прежней версии настройки нет — значит, включено.
+            File.WriteAllText(Path.Combine(directory, "completion-aliases.json"), "{ \"Tables\": [] }");
+            var store = new CompletionAliasStore(directory);
+            Assert.True(store.Current.AutoAlias);
+
+            var off = store.Copy();
+            off.AutoAlias = false;
+            store.Save(off);
+            Assert.False(new CompletionAliasStore(directory).Current.AutoAlias);
+            Assert.False(AutoProdScripts.Core.Library.SettingsExchange.Merge(off, [], []).AutoAlias);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public void SnippetsOnlyWhereStatementTextIsExpected()
     {

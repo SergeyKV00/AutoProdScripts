@@ -26,6 +26,31 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <!-- Нижний край таблицы в виде «друг под другом»: тянется мышью. -->
+    <Style x:Key="TableGrip" TargetType="Thumb">
+      <Setter Property="Height" Value="10"/>
+      <Setter Property="Cursor" Value="SizeNS"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Thumb">
+            <Border Background="Transparent">
+              <Border x:Name="Bar" Height="4" Width="60" CornerRadius="2" VerticalAlignment="Center"
+                      Background="{DynamicResource ScrollThumbBrush}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bar" Property="Width" Value="NaN"/>
+                <Setter TargetName="Bar" Property="Background" Value="{DynamicResource AccentBrush}"/>
+              </Trigger>
+              <Trigger Property="IsDragging" Value="True">
+                <Setter TargetName="Bar" Property="Width" Value="NaN"/>
+                <Setter TargetName="Bar" Property="Background" Value="{DynamicResource AccentBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </UserControl.Resources>
   <DockPanel Background="{DynamicResource PanelBrush}">
     <DockPanel DockPanel.Dock="Top" Margin="8,4">
@@ -41,6 +66,9 @@
       </StackPanel>
       <CheckBox x:Name="GroupBox" DockPanel.Dock="Right" Content="Группировать по регионам" Margin="12,0,12,0"
                 VerticalAlignment="Center" Visibility="Collapsed" Click="Group_Click"/>
+      <CheckBox x:Name="StackedBox" DockPanel.Dock="Right" Content="Друг под другом" Margin="12,0,0,0"
+                VerticalAlignment="Center" Visibility="Collapsed" Click="Stacked_Click"
+                ToolTip="Все результаты на одной вкладке. Копировать и CSV берут таблицу, выбранную последней"/>
       <TextBlock x:Name="SummaryText" VerticalAlignment="Center" TextWrapping="Wrap"
                  Foreground="{DynamicResource FgMutedBrush}"/>
     </DockPanel>

@@ -1,6 +1,7 @@
 <UserControl x:Class="AutoProdScripts.Views.Queries.ChainView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:editors="clr-namespace:AutoProdScripts.Editors"
         xmlns:views="clr-namespace:AutoProdScripts.Views"
              xmlns:queries="clr-namespace:AutoProdScripts.Views.Queries"
              xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit">
@@ -73,7 +74,7 @@
             </DockPanel>
             <StackPanel x:Name="RegionPanel" DockPanel.Dock="Top" Margin="8,4,8,4" Visibility="Collapsed">
               <TextBlock Text="РЕГИОН ЦЕПОЧКИ" FontWeight="SemiBold" Margin="0,0,0,4" Foreground="{DynamicResource FgBrush}"/>
-              <ComboBox x:Name="RegionBox" SelectionChanged="Region_Changed"/>
+              <queries:RegionPicker x:Name="RegionBox" Single="True" HorizontalAlignment="Left"/>
             </StackPanel>
             <TextBlock DockPanel.Dock="Bottom" Text="Enter или F5 — выполнить" Margin="8,4"
                        Foreground="{DynamicResource FgMutedBrush}"/>
@@ -142,13 +143,16 @@
             <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBrush}" Padding="8,4">
               <TextBlock x:Name="StepCheck" TextWrapping="Wrap" MaxHeight="60"/>
             </Border>
-            <avalonEdit:TextEditor x:Name="StepEditor"
-                                   FontFamily="Consolas" FontSize="13"
-                                   ShowLineNumbers="True" WordWrap="False"
-                                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                   Background="{DynamicResource GlassBgBrush}"
-                                   Foreground="{DynamicResource FgBrush}"
-                                   LineNumbersForeground="{DynamicResource LineNumbersBrush}"/>
+            <Grid>
+              <avalonEdit:TextEditor x:Name="StepEditor"
+                                     FontFamily="Consolas" FontSize="13"
+                                     ShowLineNumbers="True" WordWrap="False"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     Background="{DynamicResource GlassBgBrush}"
+                                     Foreground="{DynamicResource FgBrush}"
+                                     LineNumbersForeground="{DynamicResource LineNumbersBrush}"/>
+              <editors:FindReplacePanel x:Name="StepSearch"/>
+            </Grid>
           </DockPanel>
         </Grid>
       </TabItem>

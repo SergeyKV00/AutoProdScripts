@@ -126,12 +126,16 @@ public static class SqlCompletionEngine
         SqlCompletionItem item, DbObjectInfo o, SqlCompletionContext context, CompletionAliases? aliases)
     {
         // Табличной функции нужны скобки перед алиасом — ей алиас не дописываем.
-        if (!context.CanAlias || o.Kind == DbObjectKind.Function || aliases?.AliasFor(o.Schema, o.Name) is not { } wanted)
+        if (!context.CanAlias || o.Kind == DbObjectKind.Function || aliases is null)
             return item;
 
-        var alias = wanted;
-        for (var n = 2; context.UsedAliases?.Contains(alias, StringComparer.OrdinalIgnoreCase) == true; n++)
-            alias = wanted + n;
+        // Свой алиас важнее; без него — первые буквы слов имени, если это не выключено.
+        var wanted = aliases.AliasFor(o.Schema, o.Name)
+                     ?? (aliases.AutoAlias ? SqlNames.Initials(SqlNames.Words(o.Name)) : null);
+        if (wanted is null)
+            return item;
+
+        var alias = SqlNames.FreeAlias(wanted, context.UsedAliases ?? []);
         return item with { Insert = item.Insert + " " + alias, Detail = $"{item.Detail} → {alias}", Alias = alias };
     }
 

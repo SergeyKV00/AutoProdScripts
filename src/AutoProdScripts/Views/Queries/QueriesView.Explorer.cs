@@ -46,6 +46,7 @@ public partial class QueriesView
         };
         SqlEditorCommands.Attach(Editor);
         SqlCompletion.Attach(Editor, CompletionTarget);
+        EditorSearch.Attach(Editor);
         // Схемы для подсказок перечитываются, когда меняются подключения.
         App.Connections.Changed += SqlSchemas.Clear;
         Editor.ContextMenu = EditorMenu();
@@ -473,6 +474,9 @@ public partial class QueriesView
         clean.Click += (_, _) => CopyWithoutMarkers();
         menu.Items.Add(clean);
         menu.Items.Add(new MenuItem { Header = "Вставить", Command = ApplicationCommands.Paste });
+        menu.Items.Add(new Separator());
+        foreach (var item in EditorSearch.MenuItems())
+            menu.Items.Add(item);
         menu.Items.Add(new Separator());
         foreach (var item in SqlEditorCommands.MenuItems(Editor))
             menu.Items.Add(item);

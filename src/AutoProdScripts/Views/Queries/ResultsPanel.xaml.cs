@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AutoProdScripts.Core.Execution;
 using Microsoft.Win32;
@@ -26,11 +27,30 @@ public partial class ResultsPanel : UserControl
     private readonly Stopwatch _progressWatch = new();
     private string _progressText = string.Empty;
 
+    // Таблицы наборов по порядку: одни и те же в обоих видах, чтобы порядок колонок и выделение не терялись.
+    private readonly List<DataGrid> _grids = new();
+    private readonly List<Border> _stackTitles = new();
+    // Высоты, выставленные мышью; живут, пока показаны эти результаты.
+    private readonly Dictionary<DataGrid, double> _heights = new();
+    private const double DefaultHeight = 300;
+    private const double MinTableHeight = 60;
+    private TabItem? _stackTab;
+    // В виде «друг под другом» — таблица, к которой относятся «Копировать» и CSV.
+    private DataGrid? _activeGrid;
+
     public ResultsPanel()
     {
         InitializeComponent();
         _progressTimer.Tick += (_, _) => ShowProgress();
+        // Вид могли переключить в другой вкладке запросов.
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && _grids.Count > 1 && (_stackTab is not null) != Stacked)
+                ArrangeResults();
+        };
     }
+
+    private static bool Stacked => App.Settings.Current.StackedResults;
 
     /// <summary>Идёт выполнение: в итоге — текст и растущее время. Кончается с <see cref="Clear"/>.</summary>
     public void StartProgress(string text)
@@ -76,8 +96,10 @@ public partial class ResultsPanel : UserControl
     public void Clear()
     {
         _progressTimer.Stop();
-        while (ResultTabs.Items.Count > 1)
-            ResultTabs.Items.RemoveAt(0);
+        RemoveResultTabs();
+        _grids.Clear();
+        _heights.Clear();
+        _activeGrid = null;
         MessagesBox.Clear();
         _results = [];
         _shownSummary = string.Empty;
@@ -101,24 +123,202 @@ public partial class ResultsPanel : UserControl
         bool openMessages)
     {
         Clear();
-        for (var i = 0; i < sets.Count; i++)
+        _results = sets;
+        _grids.AddRange(sets.Select(s => CreateGrid(s.Set)));
+        _activeGrid = _grids.FirstOrDefault();
+        foreach (var grid in _grids)
         {
-            var (title, set) = sets[i];
-            ResultTabs.Items.Insert(i, new TabItem
-            {
-                // Через TextBlock, чтобы «_» в названии не стал горячей клавишей.
-                Header = new TextBlock { Text = $"{title} ({set.Rows.Count}{(set.Truncated ? "+" : "")})" },
-                Content = CreateGrid(set),
-                Tag = set
-            });
+            grid.GotKeyboardFocus += (_, _) => Activate(grid);
+            grid.PreviewMouseDown += (_, _) => Activate(grid);
+            grid.PreviewMouseWheel += PassWheel;
         }
 
         MessagesBox.Text = messages.Count == 0 ? "Выполнено без сообщений." : string.Join(Environment.NewLine, messages);
         SummaryText.Text = summary;
-        _results = sets;
         _shownSummary = summary;
+        ArrangeResults();
         ResultTabs.SelectedIndex = !openMessages && sets.Count > 0 ? 0 : ResultTabs.Items.Count - 1;
         UpdateButtons();
+    }
+
+    private static string ResultTitle(string title, QueryResultSet set) =>
+        $"{title} ({set.Rows.Count}{(set.Truncated ? "+" : "")})";
+
+    private void RemoveResultTabs()
+    {
+        // Таблицу надо отцепить от прежнего места, иначе её не поставить в новое.
+        foreach (var grid in _grids)
+        {
+            if (grid.Parent is Panel panel)
+                panel.Children.Remove(grid);
+            else if (grid.Parent is TabItem owner)
+                owner.Content = null;
+        }
+
+        while (ResultTabs.Items.Count > 1)
+            ResultTabs.Items.RemoveAt(0);
+        _stackTab = null;
+        _stackTitles.Clear();
+    }
+
+    /// <summary>Расставляет таблицы по выбранному виду: каждая на своей вкладке или все на одной.</summary>
+    private void ArrangeResults()
+    {
+        var messages = ReferenceEquals(ResultTabs.SelectedItem, MessagesTab);
+        RemoveResultTabs();
+
+        // С одним набором оба вида одинаковы.
+        if (Stacked && _grids.Count > 1)
+        {
+            var list = new StackPanel();
+            for (var i = 0; i < _grids.Count; i++)
+            {
+                var (title, set) = _results[i];
+                var grid = _grids[i];
+                var caption = Caption(ResultTitle(title, set));
+                caption.MouseLeftButtonDown += (_, _) => Activate(grid);
+                _stackTitles.Add(caption);
+
+                ApplyHeight(grid);
+                list.Children.Add(caption);
+                list.Children.Add(grid);
+                list.Children.Add(Grip(grid));
+            }
+
+            _stackTab = new TabItem
+            {
+                Header = new TextBlock { Text = $"Результаты ({_grids.Count})" },
+                Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = list }
+            };
+            ResultTabs.Items.Insert(0, _stackTab);
+            MarkActive();
+        }
+        else
+        {
+            for (var i = 0; i < _grids.Count; i++)
+            {
+                var (title, set) = _results[i];
+                _grids[i].ClearValue(HeightProperty);
+                _grids[i].ClearValue(MaxHeightProperty);
+                ResultTabs.Items.Insert(i, new TabItem
+                {
+                    // Через TextBlock, чтобы «_» в названии не стал горячей клавишей.
+                    Header = new TextBlock { Text = ResultTitle(title, set) },
+                    Content = _grids[i],
+                    Tag = set
+                });
+            }
+        }
+
+        var active = _activeGrid is null ? 0 : Math.Max(0, _grids.IndexOf(_activeGrid));
+        ResultTabs.SelectedIndex = messages || _grids.Count == 0 ? ResultTabs.Items.Count - 1
+            : _stackTab is null ? active : 0;
+        UpdateButtons();
+    }
+
+    /// <summary>Цветная полоса с названием набора: по ней видно, где начинается следующая таблица.</summary>
+    private static Border Caption(string title)
+    {
+        var text = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "FgBrush");
+        var caption = new Border { Child = text, Padding = new Thickness(8, 1, 8, 2), BorderThickness = new Thickness(4, 0, 0, 0) };
+        caption.SetResourceReference(Border.BackgroundProperty, "GroupRowBrush");
+        return caption;
+    }
+
+    // Без ограничения высоты таблица построила бы все строки сразу.
+    private void ApplyHeight(DataGrid grid)
+    {
+        if (_heights.TryGetValue(grid, out var height))
+        {
+            grid.ClearValue(MaxHeightProperty);
+            grid.Height = height;
+        }
+        else
+        {
+            grid.ClearValue(HeightProperty);
+            grid.MaxHeight = DefaultHeight;
+        }
+    }
+
+    private Thumb Grip(DataGrid grid)
+    {
+        var grip = new Thumb
+        {
+            Style = (Style)FindResource("TableGrip"),
+            Margin = new Thickness(0, 0, 0, 4),
+            ToolTip = "Потяните, чтобы изменить высоту таблицы. Двойной щелчок — как было"
+        };
+        grip.DragDelta += (_, e) =>
+        {
+            var current = _heights.TryGetValue(grid, out var chosen) ? chosen : grid.ActualHeight;
+            _heights[grid] = Math.Max(MinTableHeight, current + e.VerticalChange);
+            ApplyHeight(grid);
+        };
+        grip.MouseDoubleClick += (_, _) =>
+        {
+            _heights.Remove(grid);
+            ApplyHeight(grid);
+        };
+        return grip;
+    }
+
+    private void Stacked_Click(object sender, RoutedEventArgs e)
+    {
+        var settings = App.Settings.Current;
+        settings.StackedResults = StackedBox.IsChecked == true;
+        try
+        {
+            App.Settings.Save(settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            QueryLog.Warn("Не удалось запомнить вид результатов.");
+        }
+
+        ArrangeResults();
+    }
+
+    private void Activate(DataGrid grid)
+    {
+        _activeGrid = grid;
+        MarkActive();
+    }
+
+    private void MarkActive()
+    {
+        for (var i = 0; i < _stackTitles.Count; i++)
+        {
+            // Выбранная таблица (её берут «Копировать» и CSV) — с полосой другого цвета слева.
+            _stackTitles[i].SetResourceReference(Border.BorderBrushProperty,
+                ReferenceEquals(_grids[i], _activeGrid) ? "QuickAddBrush" : "AccentBrush");
+        }
+    }
+
+    /// <summary>Таблица, дошедшая до края (или вся видимая), отдаёт колесо общему списку.</summary>
+    private void PassWheel(object sender, MouseWheelEventArgs e)
+    {
+        var grid = (DataGrid)sender;
+        if (_stackTab is null || Keyboard.Modifiers != ModifierKeys.None || grid.Parent is not UIElement list)
+            return;
+        if (FindScroll(grid) is { } scroll
+            && (e.Delta > 0 ? scroll.VerticalOffset > 0 : scroll.VerticalOffset < scroll.ScrollableHeight))
+            return;
+
+        e.Handled = true;
+        list.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent, Source = grid });
+    }
+
+    private static ScrollViewer? FindScroll(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if ((child as ScrollViewer ?? FindScroll(child)) is { } found)
+                return found;
+        }
+
+        return null;
     }
 
     internal static DataGrid CreateGrid(QueryResultSet set)
@@ -237,8 +437,21 @@ public partial class ResultsPanel : UserControl
         }
     }
 
-    private (QueryResultSet Set, DataGrid Grid)? CurrentResult() =>
-        ResultTabs.SelectedItem is TabItem { Tag: QueryResultSet set, Content: DataGrid grid } ? (set, grid) : null;
+    private (QueryResultSet Set, DataGrid Grid)? CurrentResult()
+    {
+        var grid = _stackTab is not null && ReferenceEquals(ResultTabs.SelectedItem, _stackTab)
+            ? _activeGrid
+            : (ResultTabs.SelectedItem as TabItem)?.Content as DataGrid;
+        return grid is { Tag: QueryResultSet set } ? (set, grid) : null;
+    }
+
+    /// <summary>Таблицы, видные на выбранной вкладке.</summary>
+    private IReadOnlyList<(QueryResultSet Set, DataGrid Grid)> ShownGrids()
+    {
+        if (_stackTab is not null && ReferenceEquals(ResultTabs.SelectedItem, _stackTab))
+            return _grids.Select(g => ((QueryResultSet)g.Tag, g)).ToList();
+        return CurrentResult() is { } current ? [current] : [];
+    }
 
     private void ResultTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -255,18 +468,20 @@ public partial class ResultsPanel : UserControl
         // Excel выбирает наборы сам, поэтому доступен и на вкладке «Сообщения».
         ExcelButton.IsEnabled = _results.Count > 0;
 
-        var current = CurrentResult();
-        GroupBox.Visibility = current?.Set.RowGroups is not null ? Visibility.Visible : Visibility.Collapsed;
+        var shown = ShownGrids();
+        GroupBox.Visibility = shown.Any(g => g.Set.RowGroups is not null) ? Visibility.Visible : Visibility.Collapsed;
         GroupBox.IsChecked = _grouped;
-        if (current is { } result)
-            ApplyGrouping(result.Set, result.Grid);
+        foreach (var (set, grid) in shown)
+            ApplyGrouping(set, grid);
+        StackedBox.Visibility = _grids.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        StackedBox.IsChecked = Stacked;
     }
 
     private void Group_Click(object sender, RoutedEventArgs e)
     {
         _grouped = GroupBox.IsChecked == true;
-        if (CurrentResult() is { } current)
-            ApplyGrouping(current.Set, current.Grid);
+        foreach (var (set, grid) in ShownGrids())
+            ApplyGrouping(set, grid);
     }
 
     private void ApplyGrouping(QueryResultSet set, DataGrid grid)

@@ -37,8 +37,8 @@ public partial class ResultsPanel
         return new ExcelExportDialog(choices, mayHaveNotes ? [NotesSheet] : []);
     }
 
-    private IReadOnlyList<int> ScreenOrder(QueryResultSet set, int tab) =>
-        ResultTabs.Items[tab] is TabItem { Content: DataGrid grid } && ReferenceEquals(grid.Tag, set)
+    private IReadOnlyList<int> ScreenOrder(QueryResultSet set, int index) =>
+        index < _grids.Count && _grids[index] is var grid && ReferenceEquals(grid.Tag, set)
             ? grid.Columns.OrderBy(c => c.DisplayIndex).Select(c => grid.Columns.IndexOf(c)).ToList()
             : Enumerable.Range(0, set.Columns.Count).ToList();
 

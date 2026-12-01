@@ -18,6 +18,7 @@
   <SolidColorBrush x:Key="QuickAddHoverBrush" Color="#E08F10"/>
   <SolidColorBrush x:Key="QuickAddTextBrush" Color="#1C1406"/>
   <SolidColorBrush x:Key="StatusBrush" Color="#E3E8F1"/>
+  <SolidColorBrush x:Key="SearchMatchBrush" Color="#80FFD54A"/>
   <SolidColorBrush x:Key="SelectionBrush" Color="#CFE0FB"/>
   <SolidColorBrush x:Key="HoverBrush" Color="#E2EAF7"/>
   <SolidColorBrush x:Key="MenuPopupBrush" Color="#FFFFFF"/>

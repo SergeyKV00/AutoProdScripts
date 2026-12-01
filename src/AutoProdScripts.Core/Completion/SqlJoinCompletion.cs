@@ -74,7 +74,7 @@ public static partial class SqlJoinCompletion
                 if (Rank(target, command.Wanted, custom) is not { } rank)
                     return;
 
-                var alias = Free(custom ?? (command.Wanted.Length > 0 ? command.Wanted : Initials(Words(target))), command.UsedAliases);
+                var alias = SqlNames.FreeAlias(custom ?? (command.Wanted.Length > 0 ? command.Wanted : SqlNames.Initials(SqlNames.Words(target))), command.UsedAliases);
                 var condition = string.Join(" AND ", targetColumns.Zip(leftColumns, (t, l) =>
                     $"{alias}.{SqlKeywords.QuoteIfNeeded(t)} = {SqlKeywords.QuoteIfNeeded(command.LeftName)}.{SqlKeywords.QuoteIfNeeded(l)}"));
                 var table = SqlKeywords.QuoteIfNeeded(target);
@@ -105,9 +105,9 @@ public static partial class SqlJoinCompletion
         if (Same(customAlias, wanted))
             return 0;
 
-        var words = Words(table);
-        var initials = Initials(words);
-        var unprefixed = words.Count > 1 && words[0].All(char.IsLower) ? Initials(words.Skip(1).ToList()) : null;
+        var words = SqlNames.Words(table);
+        var initials = SqlNames.Initials(words);
+        var unprefixed = words.Count > 1 && words[0].All(char.IsLower) ? SqlNames.Initials(words.Skip(1).ToList()) : null;
         if (Same(initials, wanted))
             return 1;
         if (Same(unprefixed, wanted))
@@ -126,40 +126,6 @@ public static partial class SqlJoinCompletion
         }
 
         return next == wanted.Length ? 5 : null;
-    }
-
-    /// <summary>«hcPersonalHistory», «ADGroup», «dic_items» → слова имени.</summary>
-    private static List<string> Words(string name)
-    {
-        var words = new List<string>();
-        var start = 0;
-        for (var i = 1; i <= name.Length; i++)
-        {
-            var boundary = i == name.Length || name[i] == '_'
-                           || char.IsUpper(name[i]) && (!char.IsUpper(name[i - 1]) || i + 1 < name.Length && char.IsLower(name[i + 1]));
-            if (!boundary)
-                continue;
-            var word = name[start..i].Trim('_');
-            if (word.Length > 0)
-                words.Add(word);
-            start = i;
-        }
-
-        return words;
-    }
-
-    private static string Initials(List<string> words)
-    {
-        var initials = string.Concat(words.Select(w => char.ToLowerInvariant(w[0])));
-        return initials.Length > 0 && char.IsLetter(initials[0]) ? initials : "t" + initials;
-    }
-
-    private static string Free(string wanted, IReadOnlyList<string> used)
-    {
-        var alias = wanted;
-        for (var n = 2; SqlKeywords.IsReserved(alias) || used.Contains(alias, StringComparer.OrdinalIgnoreCase); n++)
-            alias = wanted + n;
-        return alias;
     }
 
     private static bool Is(DbObjectInfo item, string schema, string name) => Same(item.Name, name) && Same(item.Schema, schema);

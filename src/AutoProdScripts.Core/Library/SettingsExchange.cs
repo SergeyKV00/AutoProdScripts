@@ -234,7 +234,7 @@ public static class SettingsExchange
     /// <summary>Выбранные алиасы и сокращения поверх своих: совпадающие по таблице или слову заменяются.</summary>
     public static CompletionAliases Merge(CompletionAliases mine, IEnumerable<TableAlias> tables, IEnumerable<SqlSnippet> snippets)
     {
-        var result = new CompletionAliases { Tables = mine.Tables.ToList(), Snippets = mine.Snippets.ToList() };
+        var result = new CompletionAliases { AutoAlias = mine.AutoAlias, Tables = mine.Tables.ToList(), Snippets = mine.Snippets.ToList() };
         foreach (var alias in tables)
         {
             result.Tables.RemoveAll(t => string.Equals(t.Table, alias.Table, StringComparison.OrdinalIgnoreCase));

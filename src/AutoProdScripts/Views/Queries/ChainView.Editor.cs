@@ -33,10 +33,14 @@ public partial class ChainView
         StepEditor.TextChanged += (_, _) => StepSqlChanged();
         SqlEditorCommands.Attach(StepEditor);
         SqlCompletion.Attach(StepEditor, CompletionTarget);
+        StepSearch.Attach(StepEditor);
         var menu = new ContextMenu();
         menu.Items.Add(new MenuItem { Header = "Вырезать", Command = ApplicationCommands.Cut });
         menu.Items.Add(new MenuItem { Header = "Копировать", Command = ApplicationCommands.Copy });
         menu.Items.Add(new MenuItem { Header = "Вставить", Command = ApplicationCommands.Paste });
+        menu.Items.Add(new Separator());
+        foreach (var item in StepSearch.MenuItems())
+            menu.Items.Add(item);
         menu.Items.Add(new Separator());
         foreach (var item in SqlEditorCommands.MenuItems(StepEditor))
             menu.Items.Add(item);

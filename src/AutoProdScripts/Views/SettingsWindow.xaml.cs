@@ -419,6 +419,7 @@ public partial class SettingsWindow : Window
             SqlDataEditingEnabled = DataEditingBox.IsChecked == true,
             Theme = App.Settings.Current.Theme,
             LastSectionQueries = App.Settings.Current.LastSectionQueries,
+            StackedResults = App.Settings.Current.StackedResults,
             AuthMode = authMode,
             SavedReviewers = (App.Settings.Current.SavedReviewers ?? new List<SavedReviewer>())
                 .Select(r => r.Copy())

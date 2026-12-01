@@ -248,17 +248,39 @@ public sealed class SqlCompletion
             return;
 
         var bracket = context.Prefix.StartsWith('[');
-        var window = Open(context.WordStart, 380, result.Items
-            .OrderByDescending(i => i.Priority)
-            .ThenBy(i => i.Text, StringComparer.OrdinalIgnoreCase)
-            .Select(i => new Data(i, bracket)));
+        var all = result.Items.Select(i => new Data(i, bracket)).ToList();
+        // Список окна оставляем пустым: отбор AvalonEdit не знает про обрывки слов, поэтому отбираем сами.
+        var window = Open(context.WordStart, 380, []);
         window.CloseWhenCaretAtBeginning = !explicitly;
         _joinWindow = false;
         window.Show();
-        if (context.Prefix.Length > 0)
-            window.CompletionList.SelectItem(context.Prefix);
+        window.CompletionList.ApplyTemplate();
+        Filter(window, all, context.Prefix);
         if (window.CompletionList.ListBox.Items.Count == 0)
+        {
             window.Close();
+            return;
+        }
+
+        // Подписка позже, чем у самого окна: наш отбор идёт после его обработки.
+        var caret = _editor.TextArea.Caret;
+        EventHandler refilter = (_, _) =>
+        {
+            if (ReferenceEquals(_window, window) && caret.Offset >= window.StartOffset && caret.Offset <= window.EndOffset)
+                Filter(window, all, _editor.Document.GetText(window.StartOffset, caret.Offset - window.StartOffset));
+        };
+        caret.PositionChanged += refilter;
+        window.Closed += (_, _) => caret.PositionChanged -= refilter;
+    }
+
+    private static void Filter(CompletionWindow window, IReadOnlyList<Data> all, string typed)
+    {
+        var list = window.CompletionList.ListBox;
+        list.ItemsSource = SqlCompletionMatcher.Filter(all, d => d.Item, typed);
+        // Пока ничего не набрано (после «.»), строка не выбрана: Tab ничего не вставит случайно.
+        list.SelectedIndex = typed.Length > 0 && list.Items.Count > 0 ? 0 : -1;
+        if (list.Items.Count > 0)
+            list.ScrollIntoView(list.Items[0]);
     }
 
     private static void Theme(CompletionWindow window)
@@ -315,8 +337,12 @@ public sealed class SqlCompletion
 
         public bool IsSnippet { get; }
 
+        /// <summary>Подсказка как есть (без скобки) — по ней идёт отбор.</summary>
+        public SqlCompletionItem Item { get; }
+
         public Data(SqlCompletionItem item, bool bracket)
         {
+            Item = item;
             // Начато «[Имя» — фильтруем и вставляем в скобках.
             Text = bracket ? "[" + item.Text : item.Text;
             _insert = bracket

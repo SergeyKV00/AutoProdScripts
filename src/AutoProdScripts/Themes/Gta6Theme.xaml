@@ -22,6 +22,7 @@
     <GradientStop Color="#7A1F6B" Offset="0.6"/>
     <GradientStop Color="#C2305F" Offset="1"/>
   </LinearGradientBrush>
+  <SolidColorBrush x:Key="SearchMatchBrush" Color="#66FF9E3D"/>
   <SolidColorBrush x:Key="SelectionBrush" Color="#7A1F6B"/>
   <SolidColorBrush x:Key="HoverBrush" Color="#3B1D66"/>
   <SolidColorBrush x:Key="MenuPopupBrush" Color="#2E1752"/>

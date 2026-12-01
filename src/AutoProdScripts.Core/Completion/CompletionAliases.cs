@@ -26,6 +26,9 @@ public sealed class SqlSnippet
 /// <summary>Личные алиасы и сокращения автодополнения.</summary>
 public sealed class CompletionAliases
 {
+    /// <summary>Таблице без своего алиаса дописывать сокращение из первых букв слов («susv»).</summary>
+    public bool AutoAlias { get; set; } = true;
+
     public List<TableAlias> Tables { get; set; } = new();
 
     public List<SqlSnippet> Snippets { get; set; } = new();

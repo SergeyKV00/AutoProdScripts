@@ -14,6 +14,11 @@ public sealed class CompletionAliasesEditor : UserControl
     private readonly StackPanel _snippets = new();
     private readonly List<(TextBox Table, TextBox Alias)> _tableRows = new();
     private readonly List<(TextBox Shortcut, TextBox Description, TextBox Text)> _snippetRows = new();
+    private readonly CheckBox _autoAlias = new()
+    {
+        Content = "Добавлять сокращённый алиас таблицам без своего",
+        Margin = new Thickness(0, 0, 0, 8)
+    };
 
     public CompletionAliasesEditor()
     {
@@ -21,6 +26,10 @@ public sealed class CompletionAliasesEditor : UserControl
         root.Children.Add(Header("Алиасы таблиц"));
         root.Children.Add(Hint("Дописываются после имени таблицы, выбранной из подсказок после FROM, JOIN и APPLY: «hcPersonal hp». "
                                + "Таблицу можно указать со схемой (dbo.hcPersonal). Занятый в запросе алиас получает номер."));
+        _autoAlias.SetResourceReference(ForegroundProperty, "FgBrush");
+        root.Children.Add(_autoAlias);
+        root.Children.Add(Hint("Алиас составляется из первых букв слов имени: StructuralUnitSettingValues → susv. "
+                               + "Свои алиасы из списка ниже важнее и действуют, даже если флажок снят."));
         root.Children.Add(_tables);
         root.Children.Add(AddButton("Добавить алиас", () => AddTable(new TableAlias()).Focus()));
 
@@ -39,6 +48,7 @@ public sealed class CompletionAliasesEditor : UserControl
         _snippets.Children.Clear();
         _tableRows.Clear();
         _snippetRows.Clear();
+        _autoAlias.IsChecked = aliases.AutoAlias;
         foreach (var alias in aliases.Tables)
             AddTable(alias);
         foreach (var snippet in aliases.Snippets)
@@ -48,6 +58,7 @@ public sealed class CompletionAliasesEditor : UserControl
     /// <summary>Набранное в полях; совсем пустые строки пропускаются. Проверяет вызывающий.</summary>
     public CompletionAliases Collect() => new()
     {
+        AutoAlias = _autoAlias.IsChecked == true,
         Tables = _tableRows
             .Select(r => new TableAlias { Table = r.Table.Text.Trim(), Alias = r.Alias.Text.Trim() })
             .Where(t => t.Table.Length > 0 || t.Alias.Length > 0)
