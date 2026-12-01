@@ -16,6 +16,44 @@ public static class ResultFormatter
         _ => value.ToString() ?? string.Empty
     };
 
+    /// <summary>Сколько знаков значения получает ячейка обычной колонки: на экране помещается меньше.</summary>
+    public const int CellPreviewLength = 150;
+
+    private const int MaxCellPreviewLength = 1500;
+
+    /// <summary>Сколько знаков нужно ячейке колонки такой ширины: растянутая мышью показывает больше.</summary>
+    public static int PreviewLength(double columnWidth)
+    {
+        // До 520 точек хватает обычного; дальше — по знаку на каждые 3 точки, шагами.
+        if (!(columnWidth > 520))
+            return CellPreviewLength;
+        var steps = (int)Math.Ceiling(Math.Min(columnWidth, 100_000) / 3 / CellPreviewLength);
+        return Math.Min(steps * CellPreviewLength, MaxCellPreviewLength);
+    }
+
+    /// <summary>
+    /// Значение для показа в ячейке: одной строкой и только начало. Таблица, получив значение целиком
+    /// (XML, длинный текст), заново размечает его при каждой прокрутке. Копирование и экспорт берут полное.
+    /// </summary>
+    public static string ToCell(object? value, int limit = CellPreviewLength)
+    {
+        // Длинные двоичные данные не переводим в текст целиком ради первых знаков.
+        var text = value is byte[] bytes && bytes.Length > limit / 2
+            ? "0x" + Convert.ToHexString(bytes, 0, limit / 2)
+            : Format(value);
+
+        if (text.Length > limit)
+        {
+            // Суррогатную пару не разрезаем.
+            var length = char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit;
+            text = text[..length] + "…";
+        }
+
+        return text.AsSpan().IndexOfAny('\r', '\n', '\t') < 0
+            ? text
+            : text.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+    }
+
     /// <summary>CSV для русского Excel: разделитель «;». NULL — пустая ячейка.</summary>
     public static string ToCsv(QueryResultSet result)
     {

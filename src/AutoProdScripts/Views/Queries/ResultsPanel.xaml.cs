@@ -341,6 +341,7 @@ public partial class ResultsPanel : UserControl
         var text = new FrameworkElementFactory(typeof(TextBlock));
         text.SetBinding(TextBlock.TextProperty, new Binding());
         var header = new DataTemplate { VisualTree = text };
+        var widths = ColumnWidths(set);
 
         for (var i = 0; i < set.Columns.Count; i++)
         {
@@ -348,8 +349,10 @@ public partial class ResultsPanel : UserControl
             {
                 Header = set.Columns[i],
                 HeaderTemplate = header,
-                Binding = new Binding($"[{i}]") { Mode = BindingMode.OneWay, Converter = CellConverter.Instance },
-                MaxWidth = 500
+                Binding = CellBinding(i, ResultFormatter.CellPreviewLength),
+                // Постоянная ширина: с «Auto» таблица при каждой прокрутке заново меряет колонки и тормозит.
+                Width = new DataGridLength(widths[i]),
+                MaxWidth = MaxColumnWidth
             });
         }
 
@@ -378,8 +381,90 @@ public partial class ResultsPanel : UserControl
         menu.Opened += (_, _) => copy.IsEnabled = copyWithHeader.IsEnabled = grid.SelectedCells.Count > 0;
         grid.ContextMenu = menu;
 
+        // Растянутая мышью колонка показывает больше значения. Захваты в заголовках — это Thumb.
+        grid.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) => FitCells(grid)), handledEventsToo: true);
+        // Двойной щелчок по захвату подбирает ширину по содержимому.
+        grid.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount == 2 && e.OriginalSource is DependencyObject source && IsInside<Thumb>(source))
+                grid.Dispatcher.BeginInvoke(() => FitCells(grid), DispatcherPriority.Background);
+        };
+
         grid.ItemsSource = set.Rows;
         return grid;
+    }
+
+    private static Binding CellBinding(int column, int limit) => new($"[{column}]")
+    {
+        Mode = BindingMode.OneWay,
+        Converter = CellConverter.Instance,
+        ConverterParameter = limit
+    };
+
+    /// <summary>Под новую ширину колонок: сколько знаков отдавать ячейкам.</summary>
+    private static void FitCells(DataGrid grid)
+    {
+        for (var i = 0; i < grid.Columns.Count; i++)
+        {
+            if (grid.Columns[i] is not DataGridTextColumn { Binding: Binding binding } column)
+                continue;
+            // Подобранную по содержимому ширину фиксируем: «Auto» тормозит прокрутку.
+            if (column.Width.IsAuto && column.ActualWidth > 0)
+                column.Width = new DataGridLength(column.ActualWidth);
+            var width = column.Width.IsAbsolute ? column.Width.Value : column.ActualWidth;
+            var limit = ResultFormatter.PreviewLength(width);
+            if (!Equals(binding.ConverterParameter, limit))
+                column.Binding = CellBinding(i, limit);
+        }
+    }
+
+    private static bool IsInside<T>(DependencyObject element) where T : DependencyObject
+    {
+        for (var current = element; current is Visual; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is T)
+                return true;
+        }
+
+        return false;
+    }
+
+    // Сама подбирается не шире этого…
+    private const double InitialColumnWidth = 500;
+
+    // …а мышью колонку можно растянуть во много раз.
+    private const double MaxColumnWidth = 4000;
+
+    // По стольким первым строкам подбирается ширина колонок.
+    private const int WidthSampleRows = 200;
+
+    /// <summary>Ширина колонок по заголовку и самым длинным значениям из первых строк.</summary>
+    private static double[] ColumnWidths(QueryResultSet set)
+    {
+        var family = Application.Current.TryFindResource("AppFontFamily") as FontFamily ?? SystemFonts.MessageFontFamily;
+        var normal = new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        var bold = new Typeface(family, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
+        double Measure(string value, Typeface face) =>
+            new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face,
+                SystemFonts.MessageFontSize, Brushes.Black, 1.0).WidthIncludingTrailingWhitespace;
+
+        var rows = Math.Min(set.Rows.Count, WidthSampleRows);
+        var widths = new double[set.Columns.Count];
+        for (var column = 0; column < widths.Length; column++)
+        {
+            // Меряем только несколько самых длинных: мерить все значения долго.
+            var longest = Enumerable.Range(0, rows)
+                .Select(row => ResultFormatter.ToCell(set.Rows[row][column]))
+                .OrderByDescending(v => v.Length)
+                .Take(3);
+            var cells = longest.Select(v => Measure(v, normal)).DefaultIfEmpty(0).Max();
+            // Запас на отступы ячейки и заголовка.
+            var width = Math.Max(cells + 14, Measure(set.Columns[column], bold) + 20);
+            widths[column] = Math.Ceiling(Math.Clamp(width, 40, InitialColumnWidth));
+        }
+
+        return widths;
     }
 
     /// <summary>Номер строки в заголовке строки. Номер — позиция в наборе, поэтому при группировке он сквозной.</summary>
@@ -576,7 +661,7 @@ public partial class ResultsPanel : UserControl
         public static readonly CellConverter Instance = new();
 
         public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-            ResultFormatter.Format(value);
+            ResultFormatter.ToCell(value, parameter as int? ?? ResultFormatter.CellPreviewLength);
 
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
             throw new NotSupportedException();
