@@ -178,7 +178,8 @@ public partial class ConnectionsEditor : UserControl
         profile.ReadOnlyIntent = ReadOnlyIntentBox.IsChecked == true;
         profile.AllowDataChanges = AllowDataChangesBox.IsChecked == true;
         profile.ConnectTimeoutSeconds = ParseSeconds(ConnectTimeoutBox.Text, 15);
-        profile.CommandTimeoutSeconds = ParseSeconds(CommandTimeoutBox.Text, 60);
+        // 0, пусто и непонятный ввод — без ограничения.
+        profile.CommandTimeoutSeconds = ParseSeconds(CommandTimeoutBox.Text, 0);
         profile.ExtraParameters = ExtraBox.Text.Trim();
         return profile;
     }

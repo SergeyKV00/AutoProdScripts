@@ -58,6 +58,7 @@ public sealed class ConnectionStore
         copy.Name = copy.Name.Trim();
         copy.Group = NormalizeGroup(copy.Group);
         copy.LegacyEnvironment = null;
+        copy.LegacyCommandTimeoutSeconds = null;
         if (copy.Port is <= 0 or > 65535)
             throw new InvalidOperationException("Порт — число от 1 до 65535.");
         if (copy.Name.Length == 0)
@@ -115,7 +116,15 @@ public sealed class ConnectionStore
         try
         {
             _items.AddRange(JsonSerializer.Deserialize<List<DbConnectionProfile>>(File.ReadAllText(_path), Json) ?? new());
-            if (MigrateEnvironments(_items))
+            var migrated = MigrateEnvironments(_items);
+            foreach (var profile in _items.Where(p => p.LegacyCommandTimeoutSeconds is not null))
+            {
+                profile.CommandTimeoutSeconds = MigrateTimeout(profile.LegacyCommandTimeoutSeconds!.Value);
+                profile.LegacyCommandTimeoutSeconds = null;
+                migrated = true;
+            }
+
+            if (migrated)
                 TryPersist();
         }
         catch (JsonException)
@@ -177,6 +186,9 @@ public sealed class ConnectionStore
         if (changed)
             Persist();
     }
+
+    /// <summary>Прежнее значение по умолчанию (60 с) означает «не меняли» и становится «без ограничения».</summary>
+    public static int MigrateTimeout(int seconds) => seconds == 60 ? 0 : Math.Max(0, seconds);
 
     /// <summary>Среда старых версий становится группой PROD/TEST/DEV.</summary>
     /// <returns>true — что-то перенесено.</returns>

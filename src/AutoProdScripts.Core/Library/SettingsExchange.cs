@@ -19,7 +19,15 @@ public sealed class SharedConnection
     public bool TrustServerCertificate { get; set; }
     public bool ReadOnlyIntent { get; set; }
     public int ConnectTimeoutSeconds { get; set; } = 15;
-    public int CommandTimeoutSeconds { get; set; } = 60;
+
+    [System.Text.Json.Serialization.JsonPropertyName("QueryTimeoutSeconds")]
+    public int CommandTimeoutSeconds { get; set; }
+
+    /// <summary>Таймаут из файлов старых версий; после проверки файла всегда null.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("CommandTimeoutSeconds")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? LegacyCommandTimeoutSeconds { get; set; }
+
     public string ExtraParameters { get; set; } = string.Empty;
     public string Group { get; set; } = string.Empty;
 }
@@ -124,6 +132,10 @@ public static class SettingsExchange
             connection.Name = connection.Name.Trim();
             connection.ExtraParameters = CleanExtra(connection.ExtraParameters);
             connection.Group ??= string.Empty;
+            if (connection.LegacyCommandTimeoutSeconds is { } legacy)
+                connection.CommandTimeoutSeconds = ConnectionStore.MigrateTimeout(legacy);
+            connection.LegacyCommandTimeoutSeconds = null;
+            connection.CommandTimeoutSeconds = Math.Max(0, connection.CommandTimeoutSeconds);
         }
     }
 

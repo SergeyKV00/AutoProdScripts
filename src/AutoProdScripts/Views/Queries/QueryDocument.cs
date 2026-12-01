@@ -41,6 +41,9 @@ internal sealed class QueryDocument
     /// <summary>Строки параметров переживают временное исчезновение переменной из текста.</summary>
     public Dictionary<string, ParameterRow> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Параметры, показанные при последнем разборе: пока текст не разбирается, остаются они.</summary>
+    public IReadOnlyList<string> ShownParameters { get; set; } = [];
+
     public ResultsPanel Results { get; }
 
     // Подключение вкладки — независимо от других вкладок.

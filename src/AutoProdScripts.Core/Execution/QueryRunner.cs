@@ -14,7 +14,8 @@ public sealed class QueryRequest
     public required string Sql { get; init; }
     public IReadOnlyList<SqlParameterValue> Parameters { get; init; } = [];
     public int MaxRows { get; init; } = 10_000;
-    public int CommandTimeoutSeconds { get; init; } = 60;
+    /// <summary>0 — без ограничения: долгий запрос останавливается только отменой.</summary>
+    public int CommandTimeoutSeconds { get; init; }
 
     /// <summary>
     /// Режим редактирования: разрешить изменение данных и зафиксировать его, если весь скрипт прошёл без ошибок.
@@ -67,6 +68,9 @@ public sealed record QueryResult(
 
     /// <summary>Строк затронуто по данным сервера; null — неизвестно (например SET NOCOUNT ON).</summary>
     public int? AffectedRows { get; init; }
+
+    /// <summary>База, на которую скрипт переключился через USE; null — не переключался.</summary>
+    public string? Database { get; init; }
 }
 
 public sealed class ReadOnlyViolationException(IReadOnlyList<SqlViolation> violations)
@@ -122,6 +126,8 @@ public static partial class QueryRunner
         var connectionString = builder.ConnectionString;
         var outcome = ChangeOutcome.None;
         int? affected = null;
+        string? initialDatabase = null;
+        string? currentDatabase = null;
 
         // В журнал — только служебные шаги: ни текста запроса, ни значений, ни сообщений сервера о нём.
         var log = ActivityLog.Shared;
@@ -132,6 +138,7 @@ public static partial class QueryRunner
             await using var connection = new SqlConnection(connectionString);
             connection.InfoMessage += (_, e) => messages.Add(e.Message);
             await connection.OpenAsync(cancellationToken);
+            initialDatabase = connection.Database;
             log.SystemQuery($"Соединение открыто ({target}), {ActivityLog.Duration(watch)}");
 
             if (writes)
@@ -204,6 +211,8 @@ public static partial class QueryRunner
             }
             finally
             {
+                // Сервер сообщает о смене базы по ходу выполнения, поэтому она известна и после ошибки.
+                currentDatabase = connection.Database;
                 if (outcome is not (ChangeOutcome.Committed or ChangeOutcome.Unknown))
                 {
                     await RollbackAsync(transaction);
@@ -220,15 +229,23 @@ public static partial class QueryRunner
         }
         catch (SqlException ex)
         {
-            error = ex.Number == -2
+            // Без своего таймаута «-2» означает, что не дождались самого сервера (например при подключении).
+            error = ex.Number == -2 && request.CommandTimeoutSeconds > 0
                 ? $"Превышен таймаут ({request.CommandTimeoutSeconds} с)."
                 : $"Ошибка SQL {ex.Number}, строка {ex.LineNumber}: {ex.Message}";
             // Текст ошибки может содержать данные из таблиц — в журнал только номер.
             log.SystemQuery($"Ошибка SQL {ex.Number} ({target}), строка {ex.LineNumber}", level: ActivityLevel.Error);
         }
 
+        // USE в пакете с параметрами действует только внутри него, поэтому после успешного выполнения
+        // верим тексту скрипта, а где по тексту не понять — соединению.
+        var database = error is null && analysis.FinalDatabase is { } used ? used
+            : string.Equals(currentDatabase, initialDatabase, StringComparison.OrdinalIgnoreCase) ? null
+            : currentDatabase;
+
         return new QueryResult(resultSets, messages, error, watch.Elapsed)
         {
+            Database = database,
             Outcome = outcome,
             AffectedRows = writes ? affected : null
         };

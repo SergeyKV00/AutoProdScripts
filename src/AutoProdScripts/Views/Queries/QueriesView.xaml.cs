@@ -227,6 +227,9 @@ public partial class QueriesView : UserControl
         // Строки параметров — по полному тексту: выключенный параметр остаётся в списке, чтобы его можно было включить.
         if (analysis.Batches.Count > 0)
             ShowParameters(doc, ConditionalFragments.WithSwitches(analysis.Parameters, layout), layout);
+        else
+            // Текст не разбирается: панель всё равно должна показывать параметры этой вкладки, а не прежней.
+            ShowParameters(doc, doc.ShownParameters);
         if (!layout.IsValid)
         {
             SetCheck("✖ " + string.Join(Environment.NewLine, layout.Errors.Take(3)), "DangerBrush");
@@ -272,10 +275,12 @@ public partial class QueriesView : UserControl
 
     private void ShowParameters(QueryDocument doc, IReadOnlyList<string> names, ConditionalLayout? layout = null)
     {
+        doc.ShownParameters = names;
         foreach (var name in names)
         {
-            if (doc.Rows.TryGetValue(name, out var existing))
-                existing.IsOptional = layout?.IsOptional(name) == true;
+            // Без разметки (текст не разбирается) прежние отметки строк не трогаем.
+            if (layout is not null && doc.Rows.TryGetValue(name, out var existing))
+                existing.IsOptional = layout.IsOptional(name);
         }
 
         var shown = ParametersHost.Children.OfType<FrameworkElement>().ToList();
@@ -392,7 +397,7 @@ public partial class QueriesView : UserControl
         var scriptId = doc.ScriptId;
         SetBusy(doc, source);
         results.Clear();
-        results.Summary = selection ? "Выполняется выделенный фрагмент…" : "Выполняется…";
+        results.StartProgress(selection ? "Выполняется выделенный фрагмент…" : "Выполняется…");
         try
         {
             var request = new QueryRequest
@@ -413,6 +418,8 @@ public partial class QueriesView : UserControl
             QueryLog.Info($"Запрос: подключение «{profile.Name}».");
             var result = await Task.Run(() => QueryRunner.RunAsync(request, source.Token));
             ShowResult(results, result, selection);
+            if (result.Database is { } database)
+                FollowUse(doc, profile.Id, database);
             if (scriptId is { } id)
                 MarkRun(id);
             QueryLog.Info(result.Success

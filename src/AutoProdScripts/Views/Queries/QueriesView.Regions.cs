@@ -91,7 +91,7 @@ public partial class QueriesView
         var scriptId = doc.ScriptId;
         SetBusy(doc, source);
         results.Clear();
-        results.Summary = $"Выполняется по регионам: 0 из {codes.Count}…";
+        results.StartProgress($"Выполняется по регионам: 0 из {codes.Count}…");
         var done = 0;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         try
@@ -102,7 +102,7 @@ public partial class QueriesView
             {
                 // Поздние сообщения не должны затереть итог.
                 if (doc.IsRunning)
-                    results.Summary = $"Выполняется по регионам: {++done} из {codes.Count}…";
+                    results.Progress($"Выполняется по регионам: {++done} из {codes.Count}…");
             });
 
             QueryLog.Info($"Запрос по регионам: {codes.Count}.");

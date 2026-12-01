@@ -434,6 +434,30 @@ public partial class QueriesView
         ScheduleSessionSave();
     }
 
+    /// <summary>Скрипт переключил базу через USE: она становится базой вкладки, как в SSMS.</summary>
+    private void FollowUse(QueryDocument doc, Guid connectionId, string database)
+    {
+        // Пока шёл запрос, вкладку могли закрыть; подключение во время запуска не меняется.
+        if (!_documents.Contains(doc) || doc.ConnectionId != connectionId)
+            return;
+        var before = doc.Database;
+        SetConnection(doc, connectionId, database);
+        if (string.Equals(before, doc.Database, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        QueryLog.Action($"«{TitleOf(doc)}»: база вкладки — {database} (USE в скрипте).");
+        if (doc == _active)
+        {
+            UpdateDatabaseControls(doc);
+            UpdateBadge();
+            CheckScript();
+            Explorer.SetActiveConnection(doc.ConnectionId, EffectiveDatabase(doc));
+        }
+
+        RefreshChrome(doc);
+        ScheduleSessionSave();
+    }
+
     // ---------- переход к объекту в дереве ----------
 
     private ContextMenu EditorMenu()

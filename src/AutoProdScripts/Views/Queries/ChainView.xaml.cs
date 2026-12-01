@@ -822,14 +822,14 @@ public partial class ChainView : UserControl
 
         var source = _running = new CancellationTokenSource();
         SetBusy(true);
-        Results.Summary = "Выполняется…";
+        Results.StartProgress("Выполняется…");
         var watch = Stopwatch.StartNew();
         var done = new List<ChainStepResult>();
         try
         {
             // Названия параметров, значения и тексты запросов в лог не пишем.
             QueryLog.Info($"Цепочка: запуск, шагов {plan.Steps.Count}.");
-            var progress = new Progress<ChainStepResult>(result => Results.Summary = $"Выполнен шаг {result.Index + 1}…");
+            var progress = new Progress<ChainStepResult>(result => Results.Progress($"Выполнен шаг {result.Index + 1}…"));
             done.AddRange(await Task.Run(() => ChainRunner.RunAsync(request, progress, source.Token)));
             ShowResults(done, profiles, watch.Elapsed);
             QueryLog.Info($"Цепочка завершена за {ResultsPanel.Seconds(watch.Elapsed)}.");

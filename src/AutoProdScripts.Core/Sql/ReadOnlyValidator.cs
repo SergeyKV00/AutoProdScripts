@@ -34,6 +34,12 @@ public sealed record SqlAnalysis(IReadOnlyList<SqlViolation> Violations, IReadOn
 
     public bool ModifiesData => Changes.Count > 0;
 
+    /// <summary>
+    /// База, в которой скрипт окажется после выполнения без ошибок. Заполняется, только когда все USE стоят
+    /// на верхнем уровне: внутри IF и других блоков заранее неизвестно, выполнится ли USE.
+    /// </summary>
+    public string? FinalDatabase { get; init; }
+
     public IReadOnlyList<string> Parameters =>
         Batches.SelectMany(b => b.Parameters).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 }
@@ -63,9 +69,12 @@ public static class ReadOnlyValidator
         var changes = new List<DataChange>();
         // База последнего USE выше — для списка изменений.
         string? database = null;
+        var uses = 0;
+        var topLevel = new List<UseStatement>();
 
         foreach (var batch in ((TSqlScript)fragment).Batches)
         {
+            topLevel.AddRange(batch.Statements.OfType<UseStatement>());
             var variables = new VariableCollector();
             batch.Accept(variables);
 
@@ -74,6 +83,7 @@ public static class ReadOnlyValidator
             changes.AddRange(guard.Changes);
 
             database = guard.Database;
+            uses += guard.Uses;
 
             var text = sql.Substring(batch.StartOffset, batch.FragmentLength);
             batches.Add(new ScriptBatch(text, batch.StartLine, variables.External()));
@@ -87,7 +97,8 @@ public static class ReadOnlyValidator
 
         return new SqlAnalysis(violations.Distinct().OrderBy(v => v.Line).ToList(), batches)
         {
-            Changes = changes.OrderBy(c => c.Line).ToList()
+            Changes = changes.OrderBy(c => c.Line).ToList(),
+            FinalDatabase = uses == topLevel.Count ? topLevel.LastOrDefault()?.DatabaseName.Value : null
         };
     }
 
@@ -135,6 +146,9 @@ public static class ReadOnlyValidator
 
         /// <summary>База последнего USE: из этого пакета или из предыдущих.</summary>
         public string? Database { get; private set; } = database;
+
+        /// <summary>Сколько USE в пакете на любом уровне вложенности.</summary>
+        public int Uses { get; private set; }
 
         private void Deny(TSqlFragment node, string message) => violations.Add(new SqlViolation(node.StartLine, message));
 
@@ -212,6 +226,7 @@ public static class ReadOnlyValidator
                     break;
                 case UseStatement use:
                     Database = use.DatabaseName.Value;
+                    Uses++;
                     break;
 
                 case DeclareVariableStatement:

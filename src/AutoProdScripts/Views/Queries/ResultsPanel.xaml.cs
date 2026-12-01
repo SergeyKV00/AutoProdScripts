@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -8,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Threading;
 using AutoProdScripts.Core.Execution;
 using Microsoft.Win32;
 
@@ -19,7 +21,40 @@ public partial class ResultsPanel : UserControl
     // Выбор группировки сохраняется между запусками до закрытия приложения.
     private static bool _grouped;
 
-    public ResultsPanel() => InitializeComponent();
+    // Счётчик времени, пока идёт запрос.
+    private readonly DispatcherTimer _progressTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly Stopwatch _progressWatch = new();
+    private string _progressText = string.Empty;
+
+    public ResultsPanel()
+    {
+        InitializeComponent();
+        _progressTimer.Tick += (_, _) => ShowProgress();
+    }
+
+    /// <summary>Идёт выполнение: в итоге — текст и растущее время. Кончается с <see cref="Clear"/>.</summary>
+    public void StartProgress(string text)
+    {
+        _progressText = text;
+        _progressWatch.Restart();
+        _progressTimer.Start();
+        ShowProgress();
+    }
+
+    /// <summary>Новый текст того же выполнения; после его окончания ничего не делает.</summary>
+    public void Progress(string text)
+    {
+        if (!_progressTimer.IsEnabled)
+            return;
+        _progressText = text;
+        ShowProgress();
+    }
+
+    private void ShowProgress()
+    {
+        var elapsed = _progressWatch.Elapsed;
+        SummaryText.Text = $"{_progressText} {elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss")}";
+    }
 
     public string Summary
     {
@@ -40,6 +75,7 @@ public partial class ResultsPanel : UserControl
 
     public void Clear()
     {
+        _progressTimer.Stop();
         while (ResultTabs.Items.Count > 1)
             ResultTabs.Items.RemoveAt(0);
         MessagesBox.Clear();

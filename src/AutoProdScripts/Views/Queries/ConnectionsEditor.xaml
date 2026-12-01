@@ -101,7 +101,7 @@
             <TextBox x:Name="ConnectTimeoutBox"/>
           </StackPanel>
           <StackPanel Grid.Column="2">
-            <Label Content="Таймаут запроса, с"/>
+            <Label Content="Таймаут запроса, с (0 — без ограничения)"/>
             <TextBox x:Name="CommandTimeoutBox"/>
           </StackPanel>
         </Grid>

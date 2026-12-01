@@ -47,7 +47,18 @@ public sealed class DbConnectionProfile
     /// </summary>
     public bool AllowDataChanges { get; set; }
     public int ConnectTimeoutSeconds { get; set; } = 15;
-    public int CommandTimeoutSeconds { get; set; } = 60;
+
+    /// <summary>Сколько секунд ждать выполнения запроса; 0 — без ограничения.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("QueryTimeoutSeconds")]
+    public int CommandTimeoutSeconds { get; set; }
+
+    /// <summary>
+    /// Таймаут из старых версий, где по умолчанию было 60 с. Только для чтения старого файла:
+    /// при загрузке переносится в <see cref="CommandTimeoutSeconds"/> и больше не записывается.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonPropertyName("CommandTimeoutSeconds")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? LegacyCommandTimeoutSeconds { get; set; }
 
     /// <summary>
     /// Среда из старых версий (Prod/Test/Dev). Только для чтения старого файла: при загрузке

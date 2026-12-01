@@ -6,8 +6,8 @@ using ICSharpCode.AvalonEdit;
 namespace AutoProdScripts.Editors;
 
 /// <summary>
-/// Общие команды SQL-редактора: закомментировать / раскомментировать строки.
-/// Ctrl+K, Ctrl+C и Ctrl+K, Ctrl+U — как в SSMS; Ctrl+/ — переключить.
+/// Общие команды SQL-редактора: закомментировать / раскомментировать и переместить строки.
+/// Ctrl+K, Ctrl+C и Ctrl+K, Ctrl+U — как в SSMS; Ctrl+/ — переключить; Alt+↑ и Alt+↓ — переместить.
 /// </summary>
 public static class SqlEditorCommands
 {
@@ -41,7 +41,13 @@ public static class SqlEditorCommands
                 return;
             }
 
-            if (ctrl && key == Key.K)
+            // С Alt клавиша приходит как системная, поэтому смотрим на key, а не e.Key.
+            if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Up or Key.Down)
+            {
+                e.Handled = true;
+                MoveLines(editor, up: key == Key.Up);
+            }
+            else if (ctrl && key == Key.K)
             {
                 e.Handled = true;
                 chord = true;
@@ -63,6 +69,32 @@ public static class SqlEditorCommands
         var uncomment = new MenuItem { Header = "Раскомментировать", InputGestureText = "Ctrl+K, Ctrl+U" };
         uncomment.Click += (_, _) => Apply(editor, Action.Uncomment);
         return [comment, uncomment];
+    }
+
+    private static void MoveLines(TextEditor editor, bool up)
+    {
+        if (editor.IsReadOnly || !editor.IsEnabled)
+            return;
+
+        var area = editor.TextArea;
+        var selected = !area.Selection.IsEmpty;
+        var start = selected ? editor.SelectionStart : editor.CaretOffset;
+        if (LineMover.Move(editor.Text, start, selected ? editor.SelectionLength : 0, up) is not { } move)
+            return;
+
+        // Одна правка — один шаг Ctrl+Z.
+        editor.Document.Replace(move.Start, move.Length, move.Text);
+        if (selected)
+        {
+            editor.Select(move.SelectionStart, move.SelectionLength);
+        }
+        else
+        {
+            area.ClearSelection();
+            editor.CaretOffset = move.SelectionStart;
+        }
+
+        area.Caret.BringCaretToView();
     }
 
     private static void Apply(TextEditor editor, Action action)
