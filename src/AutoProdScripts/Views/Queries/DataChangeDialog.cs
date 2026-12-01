@@ -8,9 +8,9 @@ namespace AutoProdScripts.Views.Queries;
 /// <summary>Подтверждение перед изменением данных. Enter и Esc — отмена.</summary>
 internal sealed class DataChangeDialog : Window
 {
-    public DataChangeDialog(DbConnectionProfile profile, IReadOnlyList<DataChange> changes, bool selection)
+    public DataChangeDialog(DbConnectionProfile profile, IReadOnlyList<DataChange> changes, bool selection, bool rollback)
     {
-        Title = "Изменение данных";
+        Title = rollback ? "Проверка изменений с откатом" : "Изменение данных";
         Width = 640;
         SizeToContent = SizeToContent.Height;
         MaxHeight = 640;
@@ -41,11 +41,17 @@ internal sealed class DataChangeDialog : Window
             list.Children.Add(line);
         }
 
-        var footer = Line("Если весь скрипт выполнится без ошибок, изменения будут зафиксированы. Отменить их потом нельзя.");
+        if (changes.Count == 0)
+            list.Children.Add(Line("Изменяющих инструкций нет."));
+
+        var footer = Line(rollback
+            ? "Изменения будут ОТКАТАНЫ. Пока скрипт выполняется, изменяемые строки заблокированы для других; "
+              + "номера IDENTITY расходуются и не возвращаются."
+            : "Если весь скрипт выполнится без ошибок, изменения будут зафиксированы. Отменить их потом нельзя.");
         footer.Margin = new Thickness(0, 10, 0, 0);
         footer.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
 
-        var run = new Button { Content = "Выполнить и зафиксировать", MinWidth = 200 };
+        var run = new Button { Content = rollback ? "Выполнить и откатить" : "Выполнить и зафиксировать", MinWidth = 200 };
         run.Click += (_, _) => DialogResult = true;
         var cancel = new Button
         {

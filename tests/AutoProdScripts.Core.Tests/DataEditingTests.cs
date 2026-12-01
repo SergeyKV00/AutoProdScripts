@@ -34,7 +34,7 @@ public class DataEditingValidatorTests
     [InlineData("INSERT INTO dbo.T EXEC dbo.Procedure1")]
     [InlineData("EXEC ('DELETE dbo.T')")]
     [InlineData("COMMIT")]
-    [InlineData("BEGIN TRAN; DELETE dbo.T")]
+    [InlineData("BEGIN TRAN; DELETE dbo.T; COMMIT")]
     [InlineData("UPDATE srv.db.dbo.T SET a = 1")]
     [InlineData("UPDATE x SET a = 1 FROM srv.db.dbo.T AS x")]
     [InlineData("WITH c AS (SELECT * FROM srv.db.dbo.T) DELETE FROM c")]

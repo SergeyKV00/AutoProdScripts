@@ -241,7 +241,8 @@ public partial class QueriesView : UserControl
         var profile = IsRegional ? null : SelectedConnection;
         var run = ReadOnlyValidator.Analyze(off.Count == 0 ? text : layout.Apply(text, off), AccessFor(profile));
         // Выключенные части из проверяемого текста уже убраны — запрет смотрим по исходному.
-        if (run.IsAllowed && run.ModifiesData && DataEditingRules.Conflict(text, 0, text.Length) is { } conflict)
+        if (run.IsAllowed && (run.ModifiesData || run.RollbackOnly)
+            && DataEditingRules.Conflict(text, 0, text.Length) is { } conflict)
         {
             SetCheck("✖ " + conflict, "DangerBrush");
         }
@@ -250,6 +251,9 @@ public partial class QueriesView : UserControl
             var notCounted = off.Count > 0 ? $" Не учитываются: {string.Join(", ", off)}." : string.Empty;
             if (profile is { IsClusterLevel: true } && doc.Database.Length == 0 && DatabaseChoice.IsMissing(text))
                 SetCheck("⚠ " + ConnectionUi.ClusterWarning, "WarnBrush");
+            else if (run.RollbackOnly)
+                SetCheck($"↺ Скрипт с BEGIN TRAN: всё будет откатано (изменяющих инструкций: {run.Changes.Count}). "
+                         + "Перед запуском будет подтверждение." + notCounted, "WarnBrush");
             else if (run.ModifiesData)
                 SetCheck($"⚠ Скрипт изменит данные (инструкций: {run.Changes.Count}). Перед запуском будет подтверждение."
                          + notCounted, "WarnBrush");
@@ -359,7 +363,7 @@ public partial class QueriesView : UserControl
         }
 
         // По исходному тексту и месту выделения: условность не должна теряться вместе с выключенной частью.
-        if (analysis.ModifiesData
+        if ((analysis.ModifiesData || analysis.RollbackOnly)
             && DataEditingRules.Conflict(Editor.Text, selection ? Editor.SelectionStart : 0, original.Length) is { } conflict)
         {
             QueryLog.Action($"«{TitleOf(doc)}»: изменение данных с параметрами отклонено.");
@@ -387,7 +391,9 @@ public partial class QueriesView : UserControl
         }
 
         var writes = analysis.ModifiesData;
-        if (writes && !ConfirmDataChanges(profile, analysis, selection))
+        // Скрипт с BEGIN TRAN тоже подтверждается: пока он идёт, строки заблокированы.
+        var editing = writes || analysis.RollbackOnly;
+        if (editing && !ConfirmDataChanges(profile, analysis, selection))
         {
             QueryLog.Action($"«{TitleOf(doc)}»: изменение данных не подтверждено.");
             return;
@@ -411,7 +417,7 @@ public partial class QueriesView : UserControl
                 MaxRows = maxRows,
                 CommandTimeoutSeconds = profile.CommandTimeoutSeconds,
                 // Только после подтверждения выше.
-                AllowDataChanges = writes
+                AllowDataChanges = editing
             };
 
             // Ни текст запроса, ни значения параметров в лог не пишем.
@@ -450,7 +456,7 @@ public partial class QueriesView : UserControl
         if (CanEditData(profile))
             return string.Empty;
         var editing = ReadOnlyValidator.Analyze(sql, SqlAccess.DataChanges);
-        if (!editing.IsAllowed || !editing.ModifiesData)
+        if (!editing.IsAllowed || !editing.ModifiesData && !editing.RollbackOnly)
             return string.Empty;
 
         var reason = profile is null ? "Запуск по регионам — только чтение."
@@ -462,7 +468,10 @@ public partial class QueriesView : UserControl
 
     private bool ConfirmDataChanges(DbConnectionProfile profile, SqlAnalysis analysis, bool selection)
     {
-        var dialog = new DataChangeDialog(profile, analysis.Changes, selection) { Owner = Window.GetWindow(this) };
+        var dialog = new DataChangeDialog(profile, analysis.Changes, selection, analysis.RollbackOnly)
+        {
+            Owner = Window.GetWindow(this)
+        };
         return dialog.ShowDialog() == true;
     }
 
@@ -502,17 +511,27 @@ public partial class QueriesView : UserControl
         {
             ChangeOutcome.Committed => "Изменения зафиксированы, затронуто строк: "
                                        + (result.AffectedRows?.ToString() ?? "неизвестно"),
+            // Откат по BEGIN TRAN — ожидаемый исход, поэтому число строк тоже показываем.
+            ChangeOutcome.RolledBack when result is { RollbackOnly: true, Success: true } =>
+                "Изменения откатаны (BEGIN TRAN), затрагивалось строк: " + (result.AffectedRows?.ToString() ?? "неизвестно"),
             ChangeOutcome.RolledBack => "Изменения откатаны",
             ChangeOutcome.Unknown => "⚠ НЕИЗВЕСТНО, зафиксированы ли изменения",
             _ => null
         };
+        var tables = result.TableChanges
+            .Select(c => $"Строка {c.Line}: {c.Operation} {c.Table} — строк: {c.Rows}"
+                         + (c.Times > 1 ? $" (выполнений: {c.Times})" : string.Empty))
+            .ToList();
+        if (result.TableChangesNote is { } note)
+            tables.Add(note);
         if (changes is not null)
-            messages.Insert(0, changes + ".");
+            messages.InsertRange(0, tables.Prepend(changes + "."));
 
         var rows = result.ResultSets.Sum(s => s.Rows.Count);
         var summary = (result.Success ? "Выполнено" : "Ошибка — подробности в «Сообщениях»")
                       + (selection ? " (выделенный фрагмент)" : "")
                       + (changes is null ? "" : " · " + changes)
+                      + TableSummary(result)
                       + $" · строк: {rows} · {ResultsPanel.Seconds(result.Elapsed)}"
                       + (result.ResultSets.Any(s => s.Truncated) ? " · показаны не все строки" : "");
         results.Show(
@@ -522,6 +541,14 @@ public partial class QueriesView : UserControl
         if (result.Outcome == ChangeOutcome.Unknown)
             results.Warn(true);
     }
+
+    /// <summary>Коротко в строке итога; когда инструкций много — только в «Сообщениях».</summary>
+    private static string TableSummary(QueryResult result) => result.TableChanges.Count switch
+    {
+        0 => string.Empty,
+        <= 3 => " (" + string.Join(", ", result.TableChanges.Select(c => $"{c.Operation} {c.Table}: {c.Rows}")) + ")",
+        _ => " (по таблицам — в «Сообщениях»)"
+    };
 
     private void Open_Click(object sender, RoutedEventArgs e) => OpenFile();
 

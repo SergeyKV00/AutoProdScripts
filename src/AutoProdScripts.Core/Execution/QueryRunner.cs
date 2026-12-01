@@ -69,9 +69,21 @@ public sealed record QueryResult(
     /// <summary>Строк затронуто по данным сервера; null — неизвестно (например SET NOCOUNT ON).</summary>
     public int? AffectedRows { get; init; }
 
+    /// <summary>Скрипт с BEGIN TRAN: изменения откатываются намеренно.</summary>
+    public bool RollbackOnly { get; init; }
+
+    /// <summary>Сколько строк изменила каждая выполненная изменяющая инструкция.</summary>
+    public IReadOnlyList<TableChangeCount> TableChanges { get; init; } = [];
+
+    /// <summary>Почему по инструкциям не посчитано; null — посчитано или считать нечего.</summary>
+    public string? TableChangesNote { get; init; }
+
     /// <summary>База, на которую скрипт переключился через USE; null — не переключался.</summary>
     public string? Database { get; init; }
 }
+
+/// <param name="Times">Сколько раз инструкция выполнилась (в цикле — больше одного).</param>
+public sealed record TableChangeCount(int Line, string Operation, string Table, long Rows, int Times);
 
 public sealed class ReadOnlyViolationException(IReadOnlyList<SqlViolation> violations)
     : Exception("Скрипт не прошёл проверку перед выполнением.")
@@ -81,8 +93,8 @@ public sealed class ReadOnlyViolationException(IReadOnlyList<SqlViolation> viola
 
 /// <summary>
 /// Выполняет скрипт в транзакции. Она откатывается всегда, кроме одного случая: разрешено изменение данных
-/// (<see cref="QueryRequest.AllowDataChanges"/>), скрипт их меняет и выполнился целиком без ошибок.
-/// Проверку скрипта делает сам, чтобы её нельзя было обойти со стороны вызывающего кода.
+/// (<see cref="QueryRequest.AllowDataChanges"/>), скрипт их меняет, в нём нет BEGIN TRAN и он выполнился
+/// целиком без ошибок. Проверку скрипта делает сам, чтобы её нельзя было обойти со стороны вызывающего кода.
 /// </summary>
 public static partial class QueryRunner
 {
@@ -117,10 +129,37 @@ public static partial class QueryRunner
         // Пул выключен: временные таблицы и настройки сессии не должны переживать запуск.
         var builder = new SqlConnectionStringBuilder(request.ConnectionString) { Pooling = false };
         var writes = analysis.ModifiesData;
+        // Скрипт со своим BEGIN TRAN: транзакцией управляет он сам, а приложение следит, чтобы ничего не зафиксировалось.
+        var rollbackOnly = analysis.RollbackOnly;
+        if (rollbackOnly && request.InputTables.Count > 0)
+            throw new InvalidOperationException("Скрипт с BEGIN TRAN не принимает временные таблицы от приложения.");
         if (writes && builder.ApplicationIntent == ApplicationIntent.ReadOnly)
         {
             throw new InvalidOperationException(
                 "Подключение читает с реплики (ApplicationIntent=ReadOnly) — изменять данные через него нельзя.");
+        }
+
+        // Служебные SELECT со счётом строк. Дополненный скрипт проверяется заново: на сервер уходит только проверенное.
+        var batches = analysis.Batches;
+        var marker = "__aps_rows_" + Guid.NewGuid().ToString("N");
+        var counts = new Dictionary<int, (long Rows, int Times)>();
+        ProbedScript? probed = null;
+        string? countsNote = null;
+        if (writes)
+        {
+            probed = RowCountProbes.Add(request.Sql, analysis.Changes, marker);
+            var check = probed is null ? null : ReadOnlyValidator.Analyze(probed.Sql, SqlAccess.DataChanges);
+            if (check is { IsAllowed: true } && check.Changes.Count == analysis.Changes.Count
+                && check.Batches.Count == analysis.Batches.Count && check.RollbackOnly == rollbackOnly)
+            {
+                batches = check.Batches;
+            }
+            else
+            {
+                probed = null;
+                countsNote = "По инструкциям строки не посчитаны: скрипт сам читает @@ROWCOUNT или @@ERROR "
+                             + "(или такую инструкцию нельзя дополнить, не изменив скрипт).";
+            }
         }
 
         var connectionString = builder.ConnectionString;
@@ -141,7 +180,7 @@ public static partial class QueryRunner
             initialDatabase = connection.Database;
             log.SystemQuery($"Соединение открыто ({target}), {ActivityLog.Duration(watch)}");
 
-            if (writes)
+            if (writes || rollbackOnly)
             {
                 // Ошибка выполнения делает транзакцию незафиксируемой, даже перехваченная TRY/CATCH.
                 await using var abort = new SqlCommand("SET XACT_ABORT ON", connection);
@@ -149,26 +188,33 @@ public static partial class QueryRunner
                 log.SystemQuery($"Режим редактирования ({target})", "SET XACT_ABORT ON");
             }
 
-            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
-                IsolationLevel.ReadCommitted, cancellationToken);
-            log.SystemQuery($"Транзакция начата ({target})", "BEGIN TRANSACTION -- READ COMMITTED");
+            if (rollbackOnly)
+                await StartImplicitTransactionsAsync(connection, target, cancellationToken);
+
+            // С BEGIN TRAN в скрипте объект транзакции не годится: ROLLBACK скрипта отменил бы и его.
+            await using var transaction = rollbackOnly
+                ? null
+                : (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            if (transaction is not null)
+                log.SystemQuery($"Транзакция начата ({target})", "BEGIN TRANSACTION -- READ COMMITTED");
             if (writes)
                 outcome = ChangeOutcome.RolledBack;
             try
             {
                 foreach (var table in request.InputTables)
-                    await LoadTableAsync(connection, transaction, table, request.CommandTimeoutSeconds, cancellationToken);
+                    await LoadTableAsync(connection, transaction!, table, request.CommandTimeoutSeconds, cancellationToken);
 
                 var number = 0;
-                foreach (var batch in analysis.Batches)
+                foreach (var batch in batches)
                 {
                     var batchWatch = Stopwatch.StartNew();
                     var before = resultSets.Count;
                     var (truncated, count) = await RunBatchAsync(
-                        connection, transaction, batch, values, request, writes, resultSets, cancellationToken);
+                        connection, transaction, batch, values, request, writes,
+                        probed is null ? null : new RowCounter(marker, counts), resultSets, cancellationToken);
                     if (count >= 0)
                         affected = (affected ?? 0) + count;
-                    log.SystemQuery($"Пакет {++number} из {analysis.Batches.Count} ({target}): наборов {resultSets.Count - before}, "
+                    log.SystemQuery($"Пакет {++number} из {batches.Count} ({target}): наборов {resultSets.Count - before}, "
                                     + $"строк {resultSets.Skip(before).Sum(s => s.Rows.Count)}, {ActivityLog.Duration(batchWatch)}");
                     // При изменении данных скрипт выполняется до конца: иначе зафиксировалась бы его часть.
                     if (truncated && writes)
@@ -182,7 +228,7 @@ public static partial class QueryRunner
                     }
                 }
 
-                if (writes)
+                if (writes && transaction is not null)
                 {
                     // Сюда доходим, только если все пакеты выполнились; отмена до COMMIT ещё действует.
                     cancellationToken.ThrowIfCancellationRequested();
@@ -215,7 +261,10 @@ public static partial class QueryRunner
                 currentDatabase = connection.Database;
                 if (outcome is not (ChangeOutcome.Committed or ChangeOutcome.Unknown))
                 {
-                    await RollbackAsync(transaction);
+                    if (transaction is not null)
+                        await RollbackAsync(transaction);
+                    else
+                        await RollbackAllAsync(connection);
                     log.SystemQuery($"Транзакция откатана ({target})", "ROLLBACK TRANSACTION");
                 }
             }
@@ -247,8 +296,45 @@ public static partial class QueryRunner
         {
             Database = database,
             Outcome = outcome,
-            AffectedRows = writes ? affected : null
+            AffectedRows = writes ? affected : null,
+            RollbackOnly = rollbackOnly,
+            TableChanges = probed is null
+                ? []
+                : counts.OrderBy(c => c.Key)
+                    .Select(c => (Change: probed.Statements[c.Key], c.Value))
+                    .Select(x => new TableChangeCount(
+                        x.Change.Line, x.Change.Operation, x.Change.Table, x.Value.Rows, x.Value.Times))
+                    .ToList(),
+            TableChangesNote = countsNote
         };
+    }
+
+    /// <summary>
+    /// Вторая защита поверх проверки скрипта: с IMPLICIT_TRANSACTIONS изменение вне BEGIN TRAN тоже открывает
+    /// транзакцию, а COMMIT в скрипте запрещён и приложение его не посылает — зафиксировать нечем.
+    /// </summary>
+    private static async Task StartImplicitTransactionsAsync(
+        SqlConnection connection, string target, CancellationToken cancellationToken)
+    {
+        await using (var on = new SqlCommand("SET IMPLICIT_TRANSACTIONS ON", connection))
+            await on.ExecuteNonQueryAsync(cancellationToken);
+        await using var check = new SqlCommand("SELECT @@OPTIONS & 2", connection);
+        if (await check.ExecuteScalarAsync(cancellationToken) is not 2)
+            throw new InvalidOperationException("Сервер не включил защиту от фиксации — скрипт не выполнен.");
+        ActivityLog.Shared.SystemQuery($"Режим отката ({target})", "SET IMPLICIT_TRANSACTIONS ON");
+    }
+
+    private static async Task RollbackAllAsync(SqlConnection connection)
+    {
+        try
+        {
+            await using var command = new SqlCommand("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION", connection);
+            await command.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is SqlException or InvalidOperationException)
+        {
+            // Соединение разорвано: незафиксированное сервер откатит сам.
+        }
     }
 
     private static async Task<bool> CanCommitAsync(
@@ -317,11 +403,12 @@ public static partial class QueryRunner
     /// <returns>Обрезан ли набор по лимиту строк и сколько строк изменил пакет (-1 — неизвестно).</returns>
     private static async Task<(bool Truncated, int Affected)> RunBatchAsync(
         SqlConnection connection,
-        SqlTransaction transaction,
+        SqlTransaction? transaction,
         ScriptBatch batch,
         IReadOnlyDictionary<string, SqlParameterValue> values,
         QueryRequest request,
         bool readToEnd,
+        RowCounter? counter,
         List<QueryResultSet> resultSets,
         CancellationToken cancellationToken)
     {
@@ -341,7 +428,7 @@ public static partial class QueryRunner
         try
         {
             return await Task.Run(
-                () => ReadBatch(command, request.MaxRows, readToEnd, resultSets, cancellationToken),
+                () => ReadBatch(command, request.MaxRows, readToEnd, counter, resultSets, cancellationToken),
                 CancellationToken.None);
         }
         finally
@@ -368,10 +455,29 @@ public static partial class QueryRunner
         }
     }
 
+    /// <summary>Наборы служебных SELECT: в результаты не идут, из них берётся только счёт строк.</summary>
+    private sealed record RowCounter(string Marker, Dictionary<int, (long Rows, int Times)> Counts)
+    {
+        public bool Take(SqlDataReader reader)
+        {
+            if (reader.FieldCount != 2 || reader.GetName(0) != Marker)
+                return false;
+            while (reader.Read())
+            {
+                var statement = reader.GetInt32(0);
+                var (rows, times) = Counts.GetValueOrDefault(statement);
+                Counts[statement] = (rows + reader.GetInt64(1), times + 1);
+            }
+
+            return true;
+        }
+    }
+
     private static (bool Truncated, int Affected) ReadBatch(
         SqlCommand command,
         int maxRows,
         bool readToEnd,
+        RowCounter? counter,
         List<QueryResultSet> resultSets,
         CancellationToken cancellationToken)
     {
@@ -391,7 +497,7 @@ public static partial class QueryRunner
         {
             // Прерванный сервером пакет может закончиться и без исключения.
             StopIfCancelled();
-            if (reader.FieldCount == 0)
+            if (reader.FieldCount == 0 || counter?.Take(reader) == true)
                 continue;
 
             var columns = Enumerable.Range(0, reader.FieldCount)

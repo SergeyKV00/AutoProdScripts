@@ -346,7 +346,7 @@
                 <TextBlock TextWrapping="Wrap" Margin="20,6,0,0" Foreground="{DynamicResource WarnBrush}"
                            Text="Действует только для подключений с отметкой «Разрешить изменения данных» (вкладка «Подключения к базам»)."/>
                 <TextBlock TextWrapping="Wrap" Margin="20,6,0,0" Foreground="{DynamicResource FgMutedBrush}"
-                           Text="DDL, TRUNCATE, EXEC, управление транзакциями и запись на связанные серверы остаются запрещены. Цепочки и запуск по регионам — только чтение."/>
+                           Text="DDL, TRUNCATE, EXEC, COMMIT и запись на связанные серверы остаются запрещены. Скрипт с BEGIN TRAN … ROLLBACK ничего не фиксирует. Цепочки и запуск по регионам — только чтение."/>
               </StackPanel>
             </Border>
           </StackPanel>
