@@ -24,6 +24,7 @@ public partial class ChainView
     private readonly DispatcherTimer _sqlTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private Guid? _selectedStep;
     private bool _loadingEditor;
+    private SqlErrorHighlighter? _stepErrors;
 
     private ChainStep? SelectedStep => _chain.Steps.FirstOrDefault(s => s.Id == _selectedStep);
 
@@ -34,6 +35,7 @@ public partial class ChainView
         SqlEditorCommands.Attach(StepEditor);
         SqlCompletion.Attach(StepEditor, CompletionTarget);
         StepSearch.Attach(StepEditor);
+        _stepErrors = new SqlErrorHighlighter(StepEditor);
         var menu = new ContextMenu();
         menu.Items.Add(new MenuItem { Header = "Вырезать", Command = ApplicationCommands.Cut });
         menu.Items.Add(new MenuItem { Header = "Копировать", Command = ApplicationCommands.Copy });
@@ -132,6 +134,7 @@ public partial class ChainView
         }
 
         var sql = step is null ? string.Empty : StepEditor.Text;
+        _stepErrors?.Show(sql);
         if (string.IsNullOrWhiteSpace(sql))
         {
             SetStepCheck(step is null ? string.Empty : "Напишите SQL шага.", "FgMutedBrush");

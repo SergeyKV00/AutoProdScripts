@@ -67,7 +67,11 @@ public static class ReadOnlyValidator
 
         if (errors.Count > 0)
         {
-            var parseErrors = errors
+            // Те же места и сообщения, что подчёркнуты в редакторе; запрет от них не зависит.
+            var places = SqlSyntax.Check(sql).Select(e => (e.Line, e.Message)).ToList();
+            if (places.Count == 0)
+                places = errors.Select(e => (e.Line, Message: SqlSyntax.Shorten(e.Message))).ToList();
+            var parseErrors = places
                 .Take(5)
                 .Select(e => new SqlViolation(e.Line, $"не удалось разобрать SQL ({e.Message})"))
                 .ToList();

@@ -47,6 +47,7 @@ public partial class QueriesView
         SqlEditorCommands.Attach(Editor);
         SqlCompletion.Attach(Editor, CompletionTarget);
         EditorSearch.Attach(Editor);
+        _editorErrors = new SqlErrorHighlighter(Editor);
         // Схемы для подсказок перечитываются, когда меняются подключения.
         App.Connections.Changed += SqlSchemas.Clear;
         Editor.ContextMenu = EditorMenu();

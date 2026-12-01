@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using AutoProdScripts.Editors;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Execution;
 using AutoProdScripts.Core.Sql;
@@ -15,6 +16,7 @@ public partial class QueriesView : UserControl
 {
     private readonly DispatcherTimer _checkTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private bool _initialized;
+    private SqlErrorHighlighter? _editorErrors;
 
     public QueriesView()
     {
@@ -217,6 +219,7 @@ public partial class QueriesView : UserControl
         if (string.IsNullOrWhiteSpace(Editor.Text))
         {
             SetCheck("Напишите или откройте SQL.", "FgMutedBrush");
+            _editorErrors?.Show(string.Empty);
             ShowParameters(doc, []);
             return;
         }
@@ -232,6 +235,7 @@ public partial class QueriesView : UserControl
             ShowParameters(doc, doc.ShownParameters);
         if (!layout.IsValid)
         {
+            _editorErrors?.Show(text);
             SetCheck("✖ " + string.Join(Environment.NewLine, layout.Errors.Take(3)), "DangerBrush");
             return;
         }
@@ -239,7 +243,10 @@ public partial class QueriesView : UserControl
         // Проверяем то, что уйдёт на сервер: без частей выключенных параметров.
         var off = Disabled(doc, layout);
         var profile = IsRegional ? null : SelectedConnection;
-        var run = ReadOnlyValidator.Analyze(off.Count == 0 ? text : layout.Apply(text, off), AccessFor(profile));
+        var checkedText = off.Count == 0 ? text : layout.Apply(text, off);
+        // Подчёркиваем то же, что проверяем: без частей выключенных параметров.
+        _editorErrors?.Show(checkedText);
+        var run = ReadOnlyValidator.Analyze(checkedText, AccessFor(profile));
         // Выключенные части из проверяемого текста уже убраны — запрет смотрим по исходному.
         if (run.IsAllowed && (run.ModifiesData || run.RollbackOnly)
             && DataEditingRules.Conflict(text, 0, text.Length) is { } conflict)
