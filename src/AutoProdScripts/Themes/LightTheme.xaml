@@ -74,4 +74,21 @@
   <Thickness x:Key="NeonBorderThickness">0</Thickness>
   <sys:Double x:Key="NeonStripHeight">0</sys:Double>
   <x:Null x:Key="NeonStripEffect"/>
+  <LinearGradientBrush x:Key="LogoBrush" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#0E7C8C" Offset="0"/>
+    <GradientStop Color="#5546C8" Offset="0.5"/>
+    <GradientStop Color="#C2186B" Offset="1"/>
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="LogoCoreBrush" Color="Transparent"/>
+  <LinearGradientBrush x:Key="LogoRingBrush" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#0E7C8C" Offset="0"/>
+    <GradientStop Color="#5546C8" Offset="0.5"/>
+    <GradientStop Color="#C2186B" Offset="1"/>
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="LogoTextBrush" Color="#4B3FB5"/>
+  <sys:String x:Key="LogoText">AutoProdScripts</sys:String>
+  <Visibility x:Key="LogoSceneVisibility">Collapsed</Visibility>
+  <Visibility x:Key="LogoGearVisibility">Visible</Visibility>
+  <Visibility x:Key="LogoTextVisibility">Visible</Visibility>
+  <DrawingImage x:Key="LogoImage"/>
 </ResourceDictionary>

@@ -11,7 +11,55 @@
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgBrush}"
         Foreground="{DynamicResource FgBrush}">
+  <!-- Свой заголовок вместо системного: в системный изображение не вставить. Title остаётся для панели задач. -->
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="34" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0"
+                  UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
+
+  <Border x:Name="WindowFrame" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
   <DockPanel>
+    <Grid x:Name="TitleBar" DockPanel.Dock="Top" Height="34" Background="{DynamicResource PanelBrush}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+
+      <!-- Логотип: название и шестерня со значка, без букв внутри. -->
+      <StackPanel x:Name="Logo" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center">
+        <!-- Картинки по высоте заглавных букв: при FontSize 18 они занимают примерно 3–16 px строки. -->
+        <TextBlock Text="{DynamicResource LogoText}" FontFamily="Bahnschrift, Segoe UI" FontSize="18" FontWeight="Bold"
+                   Foreground="{DynamicResource LogoTextBrush}" VerticalAlignment="Top"
+                   Visibility="{DynamicResource LogoTextVisibility}"/>
+        <!-- В GTA вместо текста готовая неоновая надпись. -->
+        <Image Source="{DynamicResource LogoImage}" Stretch="None" VerticalAlignment="Center"
+               Visibility="{DynamicResource LogoSceneVisibility}"/>
+        <!-- В GTA вместо шестерни крупная картинка. -->
+        <Ellipse Width="24" Height="24" Margin="7,-1,0,0" VerticalAlignment="Top"
+                 Fill="{DynamicResource LogoCoreBrush}" Visibility="{DynamicResource LogoSceneVisibility}"/>
+        <Viewbox Width="20" Height="20" Margin="6,0,0,0" VerticalAlignment="Top"
+                 Visibility="{DynamicResource LogoGearVisibility}">
+          <Canvas Width="512" Height="512">
+            <Ellipse Canvas.Left="102" Canvas.Top="102" Width="308" Height="308"
+                     Stroke="{DynamicResource LogoRingBrush}" StrokeThickness="26"/>
+            <!-- Обод с зубьями: внутри отверстие (чётно-нечётная заливка). -->
+            <Path Fill="{DynamicResource LogoBrush}" Stroke="#000000" StrokeThickness="12" StrokeLineJoin="Round"
+                  Data="F0 M 218.1,45.4 L 230.0,8.4 L 282.0,8.4 L 293.9,45.4 L 311.4,49.3 L 328.5,54.7 L 357.3,28.5 L 402.4,54.6 L 394.1,92.5 L 407.3,104.7 L 419.5,117.9 L 457.4,109.6 L 483.5,154.7 L 457.3,183.5 L 462.7,200.6 L 466.6,218.1 L 503.6,230.0 L 503.6,282.0 L 466.6,293.9 L 462.7,311.4 L 457.3,328.5 L 483.5,357.3 L 457.4,402.4 L 419.5,394.1 L 407.3,407.3 L 394.1,419.5 L 402.4,457.4 L 357.3,483.5 L 328.5,457.3 L 311.4,462.7 L 293.9,466.6 L 282.0,503.6 L 230.0,503.6 L 218.1,466.6 L 200.6,462.7 L 183.5,457.3 L 154.7,483.5 L 109.6,457.4 L 117.9,419.5 L 104.7,407.3 L 92.5,394.1 L 54.6,402.4 L 28.5,357.3 L 54.7,328.5 L 49.3,311.4 L 45.4,293.9 L 8.4,282.0 L 8.4,230.0 L 45.4,218.1 L 49.3,200.6 L 54.7,183.5 L 28.5,154.7 L 54.6,109.6 L 92.5,117.9 L 104.7,104.7 L 117.9,92.5 L 109.6,54.6 L 154.7,28.5 L 183.5,54.7 L 200.6,49.3 Z M 438,256 A 182,182 0 1 1 74,256 A 182,182 0 1 1 438,256 Z"/>
+          </Canvas>
+        </Viewbox>
+      </StackPanel>
+
+      <TextBlock x:Name="TitlePathText" Grid.Column="1" Margin="16,0" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FgMutedBrush}"/>
+
+      <StackPanel Grid.Column="2" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
+        <Button Content="&#xE921;" AutomationProperties.Name="Свернуть" ToolTip="Свернуть" Click="Minimize_Click" Style="{StaticResource CaptionButton}"/>
+        <Button x:Name="MaximizeButton" AutomationProperties.Name="Развернуть или восстановить" Content="&#xE922;" Click="Maximize_Click" Style="{StaticResource CaptionButton}"/>
+        <Button Content="&#xE8BB;" AutomationProperties.Name="Закрыть окно" ToolTip="Закрыть" Click="Exit_Click" Style="{StaticResource CloseCaptionButton}"/>
+      </StackPanel>
+    </Grid>
+
     <!-- Строка меню: слева меню (зависит от раздела: в «Запросах» нет git и PR), справа переключатель разделов. -->
     <DockPanel DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,8,2">
@@ -330,4 +378,5 @@
     </Grid>
     </Grid>
   </DockPanel>
+  </Border>
 </Window>

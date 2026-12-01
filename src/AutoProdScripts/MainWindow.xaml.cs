@@ -38,6 +38,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => FitFrame();
+        StateChanged += (_, _) => FitFrame();
+        DpiChanged += (_, _) => FitFrame();
+        Activated += (_, _) => Logo.Opacity = TitlePathText.Opacity = 1;
+        Deactivated += (_, _) => Logo.Opacity = TitlePathText.Opacity = 0.55;
         BranchPopup.CustomPopupPlacementCallback = PlaceBranchPopupAbove;
         App.Log.Entries.CollectionChanged += (_, _) => RenderLog();
         RenderLog();
@@ -91,7 +96,42 @@ public partial class MainWindow : Window
     {
         var baseTitle = ThemeService.Text("AppTitle");
         var path = App.Settings.Current.ProjectPath;
-        Title = _git is null || string.IsNullOrWhiteSpace(path) ? baseTitle : $"{baseTitle} — {path}";
+        var repository = _git is null || string.IsNullOrWhiteSpace(path) ? string.Empty : path;
+        Title = repository.Length == 0 ? baseTitle : $"{baseTitle} — {repository}";
+        TitlePathText.Text = repository;
+    }
+
+    /// <summary>
+    /// Развёрнутое окно со своим заголовком выходит за экран на толщину рамки — отступаем на неё.
+    /// </summary>
+    private void FitFrame()
+    {
+        var maximized = WindowState == WindowState.Maximized;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        var windowDpi = handle == IntPtr.Zero ? 96u : GetDpiForWindow(handle);
+        // SM_CXSIZEFRAME + SM_CXPADDEDBORDER в пикселях этого монитора.
+        var border = (GetSystemMetricsForDpi(32, windowDpi) + GetSystemMetricsForDpi(92, windowDpi)) / dpi.DpiScaleX;
+        WindowFrame.Margin = new Thickness(maximized ? border : 0);
+        WindowFrame.BorderThickness = new Thickness(maximized ? 0 : 1);
+        MaximizeButton.Content = maximized ? "\uE923" : "\uE922";
+        MaximizeButton.ToolTip = maximized ? "Восстановить" : "Развернуть";
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int index, uint dpi);
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+
+    private void Maximize_Click(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+            SystemCommands.RestoreWindow(this);
+        else
+            SystemCommands.MaximizeWindow(this);
     }
 
     private static CustomPopupPlacement[] PlaceBranchPopupAbove(Size popupSize, Size targetSize, Point offset) =>

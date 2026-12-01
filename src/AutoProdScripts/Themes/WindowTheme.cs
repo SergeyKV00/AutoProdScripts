@@ -42,13 +42,9 @@ public static class WindowTheme
         if (_icon is not null)
             return _icon;
 
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.UriSource = new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute);
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.EndInit();
-        image.Freeze();
-        _icon = image;
+        // BitmapFrame, а не BitmapImage: так окно берёт из .ico кадр нужного размера, а не первый (16 px).
+        _icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute),
+            BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
         return _icon;
     }
 
