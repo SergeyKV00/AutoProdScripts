@@ -173,6 +173,9 @@ public partial class QueriesView
         var row = new ParameterRow(name, UpdateHeader, async () => await RunAsync());
         row.ValueChanged += () =>
         {
+            // Значение набрано пользователем (а не подставлено) — вкладку оставляем.
+            if (row.Element.IsKeyboardFocusWithin)
+                Keep(doc);
             if (_active == doc)
                 SchedulePreview();
         };
@@ -228,6 +231,7 @@ public partial class QueriesView
     {
         if (_active is not { } doc)
             return false;
+        Keep(doc);
         if (doc.IsChain)
         {
             var saved = doc.Chain!.Save();

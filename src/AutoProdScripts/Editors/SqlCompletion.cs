@@ -48,7 +48,8 @@ public static class SqlSchemas
 
 /// <summary>
 /// Автодополнение SQL в редакторе AvalonEdit: само при наборе слова, после «.», «@», «#»; Ctrl+Пробел — вручную.
-/// Логика подбора — в <see cref="SqlCompletionEngine"/>.
+/// Логика подбора — в <see cref="SqlCompletionEngine"/>. Правая кнопка по строке списка делает подсказку
+/// приоритетной (★) и снимает пометку.
 /// </summary>
 public sealed class SqlCompletion
 {
@@ -159,12 +160,20 @@ public sealed class SqlCompletion
         try
         {
             await schema.EnsureLoadedAsync();
+        }
+        catch (Exception)
+        {
+            // Сервер недоступен или нет прав — соединять не с чем.
+            return;
+        }
+
+        try
+        {
             await schema.LoadForeignKeysAsync();
         }
         catch (Exception)
         {
-            // Сервер недоступен или нет прав — соединять не по чему.
-            return;
+            // Без связей таблицы всё равно предлагаются, только без условия ON.
         }
 
         if (request != _request || !_editor.TextArea.IsKeyboardFocusWithin || _window is not null)
@@ -172,7 +181,7 @@ public sealed class SqlCompletion
         command = SqlJoinCompletion.Parse(_editor.Text, _editor.CaretOffset);
         if (command is null)
             return;
-        var items = SqlJoinCompletion.Suggest(command, schema, App.CompletionAliases.Current);
+        var items = SqlJoinCompletion.Suggest(command, schema, App.CompletionAliases.Current, App.CompletionPriorities);
         if (items.Count == 0)
             return;
 
@@ -198,8 +207,39 @@ public sealed class SqlCompletion
             if (ReferenceEquals(_window, window))
                 _window = null;
         };
+        // Нажатие гасим, а действуем по отпусканию: иначе отпускание откроет меню редактора под списком.
+        window.PreviewMouseRightButtonDown += (_, e) => e.Handled = true;
+        window.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            ToggleMark(window, e.OriginalSource as DependencyObject);
+        };
         _window = window;
         return window;
+    }
+
+    /// <summary>Помечает подсказку под курсором мыши и открывает список заново — уже в новом порядке.</summary>
+    private void ToggleMark(CompletionWindow window, DependencyObject? source)
+    {
+        var list = window.CompletionList.ListBox;
+        if (source is null || ItemsControl.ContainerFromElement(list, source) is not { } container
+            || list.ItemContainerGenerator.ItemFromContainer(container) is not Data data)
+            return;
+
+        try
+        {
+            App.CompletionPriorities.Toggle(data.Item);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            // Не записалось — пометка действует до закрытия приложения.
+        }
+
+        window.Close();
+        // Щелчок по списку мог забрать фокус у редактора.
+        Window.GetWindow(_editor)?.Activate();
+        _editor.TextArea.Focus();
+        _editor.Dispatcher.BeginInvoke(() => _ = ShowAsync(explicitly: true), System.Windows.Threading.DispatcherPriority.Input);
     }
 
     private async Task ShowAsync(bool explicitly)
@@ -276,7 +316,7 @@ public sealed class SqlCompletion
     private static void Filter(CompletionWindow window, IReadOnlyList<Data> all, string typed)
     {
         var list = window.CompletionList.ListBox;
-        list.ItemsSource = SqlCompletionMatcher.Filter(all, d => d.Item, typed);
+        list.ItemsSource = SqlCompletionMatcher.Filter(all, d => d.Item, typed, App.CompletionPriorities);
         // Пока ничего не набрано (после «.»), строка не выбрана: Tab ничего не вставит случайно.
         list.SelectedIndex = typed.Length > 0 && list.Items.Count > 0 ? 0 : -1;
         if (list.Items.Count > 0)
@@ -383,13 +423,24 @@ public sealed class SqlCompletion
         {
             var glyph = new TextBlock { Text = Glyph(item.Kind), Width = 18, TextAlignment = TextAlignment.Center };
             glyph.SetResourceReference(TextBlock.ForegroundProperty, item.Kind == SqlCompletionKind.Keyword ? "FgMutedBrush" : "FgInfoBrush");
+            var marked = App.CompletionPriorities.Contains(item);
+            var star = new TextBlock { Text = marked ? "★" : string.Empty, Margin = new Thickness(8, 0, 0, 0) };
+            star.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
+            DockPanel.SetDock(star, Dock.Right);
             var detail = new TextBlock { Text = item.Detail ?? string.Empty, Margin = new Thickness(12, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
             detail.SetResourceReference(TextBlock.ForegroundProperty, "FgMutedBrush");
             DockPanel.SetDock(detail, Dock.Right);
             var name = new TextBlock { Text = item.Text, TextTrimming = TextTrimming.CharacterEllipsis };
-            var row = new DockPanel { LastChildFill = true };
+            // Прозрачный фон — чтобы щелчок попадал по всей строке.
+            var row = new DockPanel
+            {
+                LastChildFill = true,
+                Background = Brushes.Transparent,
+                ToolTip = marked ? "Правая кнопка — убрать из приоритетных" : "Правая кнопка — сделать приоритетной"
+            };
             DockPanel.SetDock(glyph, Dock.Left);
             row.Children.Add(glyph);
+            row.Children.Add(star);
             row.Children.Add(detail);
             row.Children.Add(name);
             return row;

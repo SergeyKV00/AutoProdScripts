@@ -38,6 +38,12 @@ internal sealed class QueryDocument
     /// <summary>Закреплённая вкладка стоит перед остальными и не закрывается вместе с ними.</summary>
     public bool Pinned { get; set; }
 
+    /// <summary>
+    /// Временная вкладка (одиночный щелчок в библиотеке): следующий такой щелчок заменяет её.
+    /// Такая вкладка не больше чем одна.
+    /// </summary>
+    public bool Preview { get; set; }
+
     /// <summary>Строки параметров переживают временное исчезновение переменной из текста.</summary>
     public Dictionary<string, ParameterRow> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
 

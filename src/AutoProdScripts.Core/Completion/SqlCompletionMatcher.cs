@@ -22,15 +22,20 @@ public static class SqlCompletionMatcher
         return typed.Length > 1 && name.Contains(typed, StringComparison.OrdinalIgnoreCase) ? new SqlMatch(3, 0) : null;
     }
 
-    /// <summary>Подходящие подсказки, лучшие сверху. Пустой <paramref name="typed"/> — все, по приоритету и имени.</summary>
-    public static IReadOnlyList<T> Filter<T>(IEnumerable<T> source, Func<T, SqlCompletionItem> item, string typed)
+    /// <summary>
+    /// Подходящие подсказки, лучшие сверху. Пустой <paramref name="typed"/> — все, по приоритету и имени.
+    /// Помеченные пользователем идут первыми; выше них только набранное целиком.
+    /// </summary>
+    public static IReadOnlyList<T> Filter<T>(
+        IEnumerable<T> source, Func<T, SqlCompletionItem> item, string typed, CompletionPriorities? marked = null)
     {
         // «[Имя» — скобка в сравнении не участвует.
         typed = typed.TrimStart('[');
         if (typed.Length == 0)
         {
             return source
-                .OrderByDescending(s => item(s).Priority)
+                .OrderByDescending(s => marked?.Contains(item(s)) == true)
+                .ThenByDescending(s => item(s).Priority)
                 .ThenBy(s => item(s).Text, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
@@ -38,7 +43,10 @@ public static class SqlCompletionMatcher
         return source
             .Select(s => (Source: s, Item: item(s), Match: Match(item(s).Text, typed)))
             .Where(x => x.Match is not null)
-            .OrderBy(x => x.Match!.Value.Tier)
+            // Иначе помеченное «IsNullable» перехватило бы Enter у набранного «NULL».
+            .OrderBy(x => x.Match!.Value.Tier != 0)
+            .ThenByDescending(x => marked?.Contains(x.Item) == true)
+            .ThenBy(x => x.Match!.Value.Tier)
             .ThenByDescending(x => x.Item.Priority)
             .ThenBy(x => x.Match!.Value.SkippedWords)
             .ThenBy(x => OtherSchema(x.Item))

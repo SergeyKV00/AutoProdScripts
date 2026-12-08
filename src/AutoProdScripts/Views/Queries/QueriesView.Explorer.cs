@@ -427,6 +427,7 @@ public partial class QueriesView
         name = name.Trim();
         if (name == doc.Database)
             return;
+        Keep(doc);
         doc.Database = name;
         QueryLog.Action($"«{TitleOf(doc)}»: база вкладки — {(name.Length > 0 ? name : "из подключения")}.");
         UpdateBadge();

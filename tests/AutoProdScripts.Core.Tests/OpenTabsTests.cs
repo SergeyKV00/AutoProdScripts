@@ -62,6 +62,22 @@ public sealed class OpenTabsTests : IDisposable
     }
 
     [Fact]
+    public void OnlyOneUnpinnedTabStaysTemporary()
+    {
+        var state = OpenTabsStore.Normalize(new OpenTabsState
+        {
+            Tabs =
+            [
+                new() { ScriptId = Guid.NewGuid(), Pinned = true, Preview = true },
+                new() { ScriptId = Guid.NewGuid(), Preview = true },
+                new() { ScriptId = Guid.NewGuid(), Preview = true }
+            ]
+        });
+
+        Assert.Equal([false, true, false], state.Tabs.Select(t => t.Preview));
+    }
+
+    [Fact]
     public void NormalizeDropsEmptyDraftsAndExtraChains()
     {
         var first = Guid.NewGuid();

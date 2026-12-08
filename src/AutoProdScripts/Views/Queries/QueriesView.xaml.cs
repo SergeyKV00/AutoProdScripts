@@ -21,6 +21,7 @@ public partial class QueriesView : UserControl
     public QueriesView()
     {
         InitializeComponent();
+        Library.PreviewRequested += PreviewItem;
         Library.OpenRequested += OpenItem;
         Library.PropertiesRequested += ShowItemProperties;
         Library.DeleteRequested += DeleteItem;
@@ -35,6 +36,9 @@ public partial class QueriesView : UserControl
         {
             if (_switching || _active is null)
                 return;
+            // Начали править — вкладка больше не временная.
+            if (_active.IsModified)
+                Keep(_active);
             UpdateHeader();
             RefreshChrome(_active);
             ScheduleSessionSave();
@@ -139,6 +143,7 @@ public partial class QueriesView : UserControl
         if (!_switching && _active is { IsChain: false } doc)
         {
             // Меняется подключение только этой вкладки.
+            Keep(doc);
             doc.Regional = IsRegional;
             doc.ConnectionId = SelectedConnection?.Id;
             // База другого сервера здесь не имеет смысла.
@@ -330,6 +335,8 @@ public partial class QueriesView : UserControl
         if (doc.IsRunning)
             return;
 
+        // Запуск оставляет вкладку: результаты не должны пропасть от щелчка по другому скрипту.
+        Keep(doc);
         CheckScript();
         var selection = Editor.SelectionLength > 0;
         var sql = selection ? Editor.SelectedText : Editor.Text;

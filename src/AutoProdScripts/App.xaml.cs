@@ -27,6 +27,8 @@ public partial class App : Application
 
     /// <summary>Свои алиасы таблиц и сокращения автодополнения.</summary>
     public static CompletionAliasStore CompletionAliases => _completionAliases ??= new CompletionAliasStore(Settings.SettingsDirectory);
+    private static CompletionPriorities? _completionPriorities;
+    public static CompletionPriorities CompletionPriorities => _completionPriorities ??= new CompletionPriorities(Settings.SettingsDirectory);
 
     private static ExplorerStateStore? _explorerStates;
 

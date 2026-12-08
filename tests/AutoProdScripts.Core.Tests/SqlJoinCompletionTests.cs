@@ -14,7 +14,9 @@ public sealed class SqlJoinCompletionTests
             new(DbObjectKind.Table, "UserDictionaries", "dbo"),
             new(DbObjectKind.Table, "DictionaryItems", "dbo"),
             new(DbObjectKind.Table, "DocumentImports", "audit"),
-            new(DbObjectKind.Table, "Users", "dbo")
+            new(DbObjectKind.Table, "Users", "dbo"),
+            new(DbObjectKind.View, "DailyIncome", "report"),
+            new(DbObjectKind.Procedure, "DoImport", "dbo")
         ];
 
         public IReadOnlyList<DbColumnInfo>? ColumnsOf(DbObjectInfo item) => [];
@@ -40,6 +42,53 @@ public sealed class SqlJoinCompletionTests
     private static string[] Inserts(string textWithCaret, CompletionAliases? aliases = null) =>
         SqlJoinCompletion.Suggest(Parse(textWithCaret)!, new FakeSchema(), aliases).Select(i => i.Insert).ToArray();
 
+    private sealed class BigSchema : ISqlSchema
+    {
+        public IReadOnlyList<string> Databases => [];
+
+        // «Zebra» по алфавиту последняя — без сокращения она в список не попадает.
+        public IReadOnlyList<DbObjectInfo> Objects { get; } = Enumerable.Range(1, 200)
+            .Select(i => new DbObjectInfo(DbObjectKind.Table, $"Table{i:000}", "dbo"))
+            .Append(new DbObjectInfo(DbObjectKind.Table, "Zebra", "dbo"))
+            .Append(new DbObjectInfo(DbObjectKind.Table, "UserDictionaries", "dbo"))
+            .ToList();
+
+        public IReadOnlyList<DbColumnInfo>? ColumnsOf(DbObjectInfo item) => [];
+
+        public IReadOnlyList<DbForeignKey>? ForeignKeys { get; } =
+            [new("dbo", "Zebra", ["DictionaryId"], "dbo", "UserDictionaries", ["Id"])];
+    }
+
+    [Fact]
+    public void TablesWithoutKeysAreLimitedButLinkedStay()
+    {
+        var all = SqlJoinCompletion.Suggest(Parse(Query + "u+^")!, new BigSchema());
+        Assert.Equal(1 + SqlJoinCompletion.MaxUnlinked, all.Count);
+        Assert.Equal("Zebra", all[0].Text);
+
+        // Отрезанная таблица находится сокращением.
+        Assert.Contains(SqlJoinCompletion.Suggest(Parse(Query + "u+Table200^")!, new BigSchema()), i => i.Text == "Table200");
+    }
+
+    [Fact]
+    public void MarkedTableIsAboveLinkedAndSurvivesTheLimit()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "aps-priority-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var marked = new CompletionPriorities(directory);
+            marked.Toggle(new SqlCompletionItem("Table200", "Table200", SqlCompletionKind.Table));
+
+            var all = SqlJoinCompletion.Suggest(Parse(Query + "u+^")!, new BigSchema(), marked: marked);
+
+            Assert.Equal(["Table200", "Zebra"], all.Take(2).Select(i => i.Text));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public void PlusIsJoinAndBarIsLeftJoin()
     {
@@ -51,7 +100,10 @@ public sealed class SqlJoinCompletionTests
     public void BestAbbreviationFirstAndCompositeKey() => Assert.Equal(
         [
             "JOIN DictionaryItems di ON di.DictionaryId = u.Id",
-            "JOIN audit.DocumentImports di ON di.Dict = u.Id AND di.Region = u.Region"
+            "JOIN audit.DocumentImports di ON di.Dict = u.Id AND di.Region = u.Region",
+            // Без связи — после связанных, хотя сокращение подходит не хуже.
+            "JOIN report.DailyIncome di ON ",
+            "JOIN UserDictionaries di ON "
         ],
         Inserts(Query + "u+di^"));
 
@@ -61,12 +113,18 @@ public sealed class SqlJoinCompletionTests
         Inserts(Query + "u+us^").Take(2));
 
     [Fact]
-    public void EmptyAbbreviationOffersAllLinkedWithInitials()
+    public void EmptyAbbreviationOffersLinkedFirstThenOtherTables()
     {
         var all = Inserts(Query + "u+^");
-        Assert.Equal(4, all.Length);
-        Assert.Contains("JOIN Users u2 ON u2.Id = u.CreatedBy", all);
+        Assert.Equal(6, all.Length);
+        Assert.Contains("JOIN Users u2 ON u2.Id = u.CreatedBy", all.Take(4));
+        // Процедуры соединять нельзя; сама таблица запроса остаётся — для соединения с собой.
+        Assert.Equal(["JOIN report.DailyIncome di ON ", "JOIN UserDictionaries ud ON "], all.Skip(4));
     }
+
+    [Fact]
+    public void TableWithoutKeysCanBeJoined() =>
+        Assert.Contains("LEFT JOIN Users us ON ", Inserts("SELECT * FROM DictionaryItems di\ndi|us^"));
 
     [Fact]
     public void CustomAliasWinsAndTakenAliasGetsNumber()
@@ -95,9 +153,15 @@ public sealed class SqlJoinCompletionTests
     [InlineData(";\nu+di^")]
     public void NotACommand(string tail) => Assert.Null(Parse(Query + tail));
 
-    [Fact]
-    public void DatabaseQualifiedLeftIsSkipped() =>
-        Assert.Empty(Inserts("SELECT * FROM Other.dbo.UserDictionaries u\nu+di^"));
+    [Theory]
+    [InlineData("SELECT * FROM Other.dbo.UserDictionaries u\nu+di^")]
+    [InlineData("SELECT * FROM #ids u\nu+di^")]
+    public void UnknownLeftGetsTablesWithoutConditions(string text)
+    {
+        var all = Inserts(text);
+        Assert.Equal(4, all.Length);
+        Assert.All(all, insert => Assert.EndsWith(" ON ", insert));
+    }
 
     [Theory]
     [InlineData("DictionaryItems", "di", 1)]

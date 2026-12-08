@@ -21,6 +21,7 @@ public partial class QueriesView
         {
             if (_active is { IsChain: false } doc)
             {
+                Keep(doc);
                 doc.RegionCodes = Regions.Selected.ToList();
                 ScheduleSessionSave();
             }
@@ -42,6 +43,7 @@ public partial class QueriesView
             return;
         if (_active is { IsChain: false } doc)
         {
+            Keep(doc);
             doc.RegionDatabase = RegionTemplateBox.Text.Trim();
             RefreshChrome(doc);
             ScheduleSessionSave();

@@ -77,10 +77,13 @@ public partial class QueriesView
 
     // ---------- создание и открытие ----------
 
-    /// <summary>Новая вкладка встаёт справа от всех (закреплённая — в конец закреплённых).</summary>
+    /// <summary>
+    /// Новая вкладка встаёт справа от всех (закреплённая — в конец закреплённых, временная — в начало,
+    /// сразу после закреплённых). При восстановлении порядок берётся из сохранённого.
+    /// </summary>
     private QueryDocument AddDocument(QueryDocument doc)
     {
-        _documents.Insert(AllowedIndex(doc, _documents.Count), doc);
+        _documents.Insert(AllowedIndex(doc, doc.Preview && !_restoring ? 0 : _documents.Count), doc);
         CreateChrome(doc);
         UpdateOpenEditorsTitle();
         return doc;
@@ -109,6 +112,7 @@ public partial class QueriesView
     {
         if (!_documents.Contains(doc) || doc.Pinned == pinned)
             return;
+        Keep(doc);
         doc.Pinned = pinned;
         MoveDocument(doc, _documents.Count(d => d != doc && d.Pinned));
         RefreshChrome(doc);
@@ -193,6 +197,7 @@ public partial class QueriesView
     {
         if (_documents.FirstOrDefault(d => d.ScriptId == id) is { } open)
         {
+            Keep(open);
             ActivateDocument(open);
             return;
         }
@@ -203,13 +208,78 @@ public partial class QueriesView
             return;
         }
 
-        var doc = new QueryDocument { Saved = script };
+        var doc = CreateScriptDocument(script);
+        AddDocument(doc);
+        ShowOpened(doc, script);
+    }
+
+    private static QueryDocument CreateScriptDocument(LibraryScript script, bool preview = false)
+    {
+        var doc = new QueryDocument { Saved = script, Preview = preview };
         SetText(doc, script.Sql);
         UseScriptConnection(doc, script);
-        AddDocument(doc);
+        return doc;
+    }
+
+    private void ShowOpened(QueryDocument doc, LibraryScript script)
+    {
         ActivateDocument(doc);
         if (!doc.Regional && doc.ConnectionId is null && script.ConnectionName.Length > 0)
             doc.Results.Summary = $"Подключения «{script.ConnectionName}» на этом ПК нет. Выберите другое.";
+    }
+
+    // ---------- временная вкладка ----------
+
+    /// <summary>
+    /// Одиночный щелчок в библиотеке: скрипт или цепочка открываются во временной вкладке в начале списка,
+    /// вместо прежней временной. Уже открытое только активируется.
+    /// </summary>
+    private void PreviewItem(Guid id)
+    {
+        if (_documents.FirstOrDefault(d => d.ScriptId == id || d.Chain?.ChainId == id) is { } open)
+        {
+            ActivateDocument(open);
+            return;
+        }
+
+        var chain = App.Library.FindChain(id);
+        var script = chain is null ? App.Library.Find(id) : null;
+        if (chain is null && script is null)
+        {
+            SelectInLibrary();
+            return;
+        }
+
+        var old = _documents.FirstOrDefault(d => d.Preview);
+        // Свою работу не выбрасываем: такая вкладка остаётся обычной.
+        if (old is not null && (IsModified(old) || IsBusy(old)))
+        {
+            Keep(old);
+            old = null;
+        }
+
+        if (old is not null)
+            RemoveDocument(old);
+
+        if (chain is not null)
+        {
+            ActivateDocument(CreateChainDocument(chain, preview: true));
+            return;
+        }
+
+        var doc = CreateScriptDocument(script!, preview: true);
+        AddDocument(doc);
+        ShowOpened(doc, script!);
+    }
+
+    /// <summary>Временная вкладка становится обычной и остаётся на своём месте.</summary>
+    private void Keep(QueryDocument doc)
+    {
+        if (!doc.Preview)
+            return;
+        doc.Preview = false;
+        RefreshChrome(doc);
+        ScheduleSessionSave();
     }
 
     /// <summary>Уже открытая цепочка не открывается второй раз — активируется её вкладка.</summary>
@@ -217,6 +287,7 @@ public partial class QueriesView
     {
         if (_documents.FirstOrDefault(d => d.Chain?.ChainId == chain.Id) is { } open)
         {
+            Keep(open);
             ActivateDocument(open);
             return;
         }
@@ -227,15 +298,22 @@ public partial class QueriesView
     private void NewChain() => ActivateDocument(CreateChainDocument(new LibraryChain()));
 
     /// <summary>Вкладка цепочки со своим редактором: у каждой свои шаги, параметры, результаты и запуск.</summary>
-    private QueryDocument CreateChainDocument(LibraryChain chain, bool pinned = false)
+    private QueryDocument CreateChainDocument(LibraryChain chain, bool pinned = false, bool preview = false)
     {
         var view = new ChainView();
         view.Open(chain);
         view.NewScriptRequested += () => NewScript();
         view.LinkOpenRequested += OpenScript;
-        view.BusyChanged += _ => RefreshChrome();
+        var doc = new QueryDocument(view) { Pinned = pinned, Preview = preview };
+        view.BusyChanged += busy =>
+        {
+            // Запущенную цепочку (и её результаты) следующий щелчок не заменяет.
+            if (busy)
+                Keep(doc);
+            RefreshChrome();
+        };
         view.TitleChanged += RefreshChrome;
-        return AddDocument(new QueryDocument(view) { Pinned = pinned });
+        return AddDocument(doc);
     }
 
     // ---------- переключение ----------
@@ -339,12 +417,7 @@ public partial class QueriesView
 
         QueryLog.Action($"Вкладка закрыта: «{TitleOf(doc)}».");
         var index = _documents.IndexOf(doc);
-        _documents.Remove(doc);
-        TabStrip.Children.Remove(doc.Tab);
-        OpenList.Children.Remove(doc.ExplorerRow);
-        UpdateOpenEditorsTitle();
-        foreach (var row in doc.Rows.Values)
-            ParametersHost.Children.Remove(row.Element);
+        RemoveDocument(doc);
 
         if (_active == doc)
         {
@@ -362,6 +435,17 @@ public partial class QueriesView
         }
 
         return true;
+    }
+
+    /// <summary>Убирает вкладку с экрана без вопросов; какую показать вместо неё — решает вызывающий.</summary>
+    private void RemoveDocument(QueryDocument doc)
+    {
+        _documents.Remove(doc);
+        TabStrip.Children.Remove(doc.Tab);
+        OpenList.Children.Remove(doc.ExplorerRow);
+        UpdateOpenEditorsTitle();
+        foreach (var row in doc.Rows.Values)
+            ParametersHost.Children.Remove(row.Element);
     }
 
     private void CloseDocuments(IEnumerable<QueryDocument> docs)
@@ -488,6 +572,8 @@ public partial class QueriesView
                 return;
 
             pressed = null;
+            // Переставленная вкладка — уже не временная.
+            Keep(doc);
             _dragged = doc;
             try
             {
@@ -529,6 +615,11 @@ public partial class QueriesView
             e.Handled = true;
             if (_documents.Contains(doc) && doc != _active)
                 ActivateDocument(doc);
+        };
+        element.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount == 2)
+                Keep(doc);
         };
         element.MouseUp += (_, e) =>
         {
@@ -668,12 +759,13 @@ public partial class QueriesView
         var tip = (doc.IsChain ? "Цепочка" : doc.Saved is null ? "Не сохранён в библиотеке" : "Библиотека"
                       + (doc.Saved.Group.Length > 0 ? " / " + doc.Saved.Group : string.Empty))
                   + (modified ? " · есть несохранённые изменения" : string.Empty)
-                  + (running ? " · выполняется" : string.Empty);
+                  + (running ? " · выполняется" : string.Empty)
+                  + (doc.Preview ? " · временная вкладка (двойной щелчок оставит)" : string.Empty);
 
         PaintPin(doc.TabPin!, doc.Pinned, doc.TabPin!.IsMouseOver);
         PaintPin(doc.ExplorerPin!, doc.Pinned, doc.ExplorerPin!.IsMouseOver);
         doc.TabTitle!.Text = label;
-        doc.TabTitle.FontStyle = doc.Saved is null && !doc.IsChain ? FontStyles.Italic : FontStyles.Normal;
+        doc.TabTitle.FontStyle = doc.Preview || doc.Saved is null && !doc.IsChain ? FontStyles.Italic : FontStyles.Normal;
         doc.TabTitle.SetResourceReference(TextBlock.ForegroundProperty, active ? "FgBrush" : "FgMutedBrush");
         doc.TabDirty!.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
         doc.Tab.ToolTip = tip;
@@ -734,10 +826,10 @@ public partial class QueriesView
         {
             if (_documents.Any(d => d.Chain?.ChainId == chainId) || App.Library.FindChain(chainId) is not { } chain)
                 return null;
-            return CreateChainDocument(chain, pinned: tab.Pinned);
+            return CreateChainDocument(chain, pinned: tab.Pinned, preview: tab.Preview);
         }
 
-        var doc = new QueryDocument { Pinned = tab.Pinned };
+        var doc = new QueryDocument { Pinned = tab.Pinned, Preview = tab.Preview };
         if (tab.ScriptId is { } id && App.Library.Find(id) is { } script)
         {
             if (_documents.Any(d => d.ScriptId == id))
@@ -776,7 +868,7 @@ public partial class QueriesView
             {
                 // Несохранённую цепочку восстановить нечем: её правки живут только в редакторе.
                 if (App.Library.FindChain(chain.ChainId) is not null)
-                    tabs.Add(new OpenTabState { ChainId = chain.ChainId, Pinned = doc.Pinned });
+                    tabs.Add(new OpenTabState { ChainId = chain.ChainId, Pinned = doc.Pinned, Preview = doc.Preview });
                 continue;
             }
 
@@ -785,6 +877,7 @@ public partial class QueriesView
             {
                 ScriptId = doc.ScriptId,
                 Pinned = doc.Pinned,
+                Preview = doc.Preview,
                 Name = doc.Saved is null ? TitleOf(doc) : string.Empty,
                 // Текст храним только если он отличается от библиотеки: иначе берём из библиотеки.
                 Text = doc.Saved is not null && text == doc.Saved.Sql ? null : text,

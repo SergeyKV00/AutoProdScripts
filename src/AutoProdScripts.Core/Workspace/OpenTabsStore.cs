@@ -18,6 +18,9 @@ public sealed class OpenTabState
     /// <summary>Закреплённая вкладка: стоит первой и не закрывается вместе с остальными.</summary>
     public bool Pinned { get; set; }
 
+    /// <summary>Временная вкладка: заменяется следующим одиночным щелчком в библиотеке.</summary>
+    public bool Preview { get; set; }
+
     /// <summary>Название черновика (для связанного скрипта берётся из библиотеки).</summary>
     public string Name { get; set; } = string.Empty;
 
@@ -106,6 +109,7 @@ public sealed class OpenTabsStore
                 ScriptId = t.ChainId is null ? t.ScriptId : null,
                 ChainId = t.ChainId,
                 Pinned = t.Pinned,
+                Preview = t.Preview && !t.Pinned,
                 Name = t.Name ?? string.Empty,
                 Text = t.ChainId is null && t.Text is { Length: <= MaxTextLength } ? t.Text : null,
                 ConnectionId = t.ConnectionId,
@@ -123,6 +127,10 @@ public sealed class OpenTabsStore
         // Из цепочек восстанавливаются первая и все закреплённые.
         var firstChain = tabs.FindIndex(t => t.ChainId is not null);
         tabs = tabs.Where((t, i) => t.ChainId is null || i == firstChain || t.Pinned).ToList();
+
+        // Временная вкладка одна.
+        foreach (var extra in tabs.Where(t => t.Preview).Skip(1))
+            extra.Preview = false;
 
         return new OpenTabsState
         {

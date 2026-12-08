@@ -21,7 +21,12 @@ public partial class LibraryPanel : UserControl
         InitializeComponent();
     }
 
+    /// <summary>Одиночный щелчок: показать во временной вкладке.</summary>
+    public event Action<Guid>? PreviewRequested;
+
+    /// <summary>Двойной щелчок, Enter или «Открыть»: обычная вкладка.</summary>
     public event Action<Guid>? OpenRequested;
+
     public event Action<Guid>? PropertiesRequested;
     public event Action<Guid>? DeleteRequested;
     public event Action? NewChainRequested;
@@ -58,10 +63,18 @@ public partial class LibraryPanel : UserControl
     private static IEnumerable<TreeViewItem> Descendants(TreeViewItem item) =>
         new[] { item }.Concat(item.Items.OfType<TreeViewItem>().SelectMany(Descendants));
 
+    /// <summary>
+    /// Только меняет выделение. Дерево не перестраиваем: строка должна пережить первый щелчок,
+    /// чтобы второй открыл её как двойной.
+    /// </summary>
     public void Select(Guid? id)
     {
         _selected = id;
-        Rebuild();
+        foreach (var node in Tree.Items.OfType<TreeViewItem>().SelectMany(Descendants))
+        {
+            if (node.Tag is Guid nodeId)
+                node.IsSelected = nodeId == id;
+        }
     }
 
     public void Reload()
@@ -300,11 +313,18 @@ public partial class LibraryPanel : UserControl
         var row = Row(star + chain + item.Name + group);
         // Обработчик на самой строке: не нужно искать запись по элементу под курсором.
         var id = item.Id;
+        // После обработки щелчка: открытие меняет вкладки и выделение.
+        row.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount != 2)
+                return;
+            e.Handled = true;
+            Dispatcher.BeginInvoke(() => OpenRequested?.Invoke(id));
+        };
         row.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            // После обработки щелчка: открытие перестраивает дерево и может показать вопрос.
-            Dispatcher.BeginInvoke(() => OpenRequested?.Invoke(id));
+            Dispatcher.BeginInvoke(() => PreviewRequested?.Invoke(id));
         };
 
         return new TreeViewItem
