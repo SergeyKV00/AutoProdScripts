@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<!-- Цвета — из палитры SqlMutedDark: для других тем их заменяет SqlHighlightingLoader. -->
+<SyntaxDefinition name="XML-Muted" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+	<Color name="Comment" foreground="#6D7C8A"/>
+	<Color name="Tag" foreground="#6CB6FF"/>
+	<Color name="Attribute" foreground="#D4B483"/>
+	<Color name="String" foreground="#8FCBB0"/>
+	<Color name="Entity" foreground="#C9A86C"/>
+	<Color name="Special" foreground="#9AADC2"/>
+
+	<RuleSet>
+		<Span color="Comment" multiline="true">
+			<Begin>&lt;!--</Begin>
+			<End>--&gt;</End>
+		</Span>
+		<Span color="Special" multiline="true">
+			<Begin>&lt;!\[CDATA\[</Begin>
+			<End>\]\]&gt;</End>
+		</Span>
+		<Span color="Special" multiline="true">
+			<Begin>&lt;\?</Begin>
+			<End>\?&gt;</End>
+		</Span>
+		<Span color="Tag" multiline="true">
+			<Begin>&lt;</Begin>
+			<End>&gt;</End>
+			<RuleSet>
+				<Span color="String" multiline="true">
+					<Begin>"</Begin>
+					<End>"</End>
+				</Span>
+				<Span color="String" multiline="true">
+					<Begin>'</Begin>
+					<End>'</End>
+				</Span>
+				<Rule color="Attribute">[\w:.\-]+(?=\s*=)</Rule>
+			</RuleSet>
+		</Span>
+		<Rule color="Entity">&amp;[\w#]+;</Rule>
+	</RuleSet>
+</SyntaxDefinition>

@@ -420,6 +420,7 @@ public partial class SettingsWindow : Window
             Theme = App.Settings.Current.Theme,
             LastSectionQueries = App.Settings.Current.LastSectionQueries,
             StackedResults = App.Settings.Current.StackedResults,
+            SqlEditorFontSize = App.Settings.Current.SqlEditorFontSize,
             AuthMode = authMode,
             SavedReviewers = (App.Settings.Current.SavedReviewers ?? new List<SavedReviewer>())
                 .Select(r => r.Copy())

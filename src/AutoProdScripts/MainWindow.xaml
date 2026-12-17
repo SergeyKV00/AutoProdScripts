@@ -209,7 +209,6 @@
           </Border>
           <avalonEdit:TextEditor x:Name="SqlEditor"
                                  FontFamily="Consolas"
-                                 FontSize="13"
                                  ShowLineNumbers="True"
                                  WordWrap="False"
                                  Background="{DynamicResource GlassBgBrush}"

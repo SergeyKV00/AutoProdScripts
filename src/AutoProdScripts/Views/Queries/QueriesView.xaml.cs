@@ -172,16 +172,11 @@ public partial class QueriesView : UserControl
     {
         if (!_initialized)
             return;
-        UpdateBadge();
         CheckScript();
     }
 
     private void UpdateBadge()
     {
-        // У запуска по регионам подключения вкладки нет — там всегда только чтение.
-        DataEditingBadge.Visibility = !IsRegional && CanEditData(SelectedConnection)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
         RegionControls.Visibility = IsRegional ? Visibility.Visible : Visibility.Collapsed;
         if (IsRegional)
         {

@@ -141,11 +141,17 @@
               </StackPanel>
             </Border>
             <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBrush}" Padding="8,4">
-              <TextBlock x:Name="StepCheck" TextWrapping="Wrap" MaxHeight="60"/>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="{DynamicResource SqlEditorZoomText}" Click="ResetZoom_Click"
+                        Style="{StaticResource ToolbarButton}" Foreground="{DynamicResource FgMutedBrush}"
+                        Padding="6,0" Margin="8,0,0,0" VerticalAlignment="Bottom" Focusable="False"
+                        ToolTip="Масштаб редактора: Ctrl + колесо мыши. Щелчок — вернуть 100 %"/>
+                <TextBlock x:Name="StepCheck" TextWrapping="Wrap" MaxHeight="60"/>
+              </DockPanel>
             </Border>
             <Grid>
               <avalonEdit:TextEditor x:Name="StepEditor"
-                                     FontFamily="Consolas" FontSize="13"
+                                     FontFamily="Consolas"
                                      ShowLineNumbers="True" WordWrap="False"
                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                      Background="{DynamicResource GlassBgBrush}"

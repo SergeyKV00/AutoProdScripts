@@ -4,6 +4,7 @@ using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Library;
 using AutoProdScripts.Core.Workspace;
 using AutoProdScripts.Core.Regions;
+using AutoProdScripts.Editors;
 using AutoProdScripts.Services.Logging;
 using AutoProdScripts.Services.Settings;
 using AutoProdScripts.Themes;
@@ -55,8 +56,15 @@ public partial class App : Application
         base.OnStartup(e);
         Settings.Load();
         ThemeService.Apply(ThemeService.Parse(Settings.Current.Theme));
+        EditorZoom.Load();
         _ = SqlHighlightingLoader.GetDefinition();
         Log.Info("Приложение запущено.");
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        EditorZoom.SaveNow();
+        base.OnExit(e);
     }
 
     private static void OnWindowLoaded(object sender, RoutedEventArgs e)

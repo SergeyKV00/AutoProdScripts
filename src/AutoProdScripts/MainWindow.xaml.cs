@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using AutoProdScripts.Editors;
 using AutoProdScripts.Models;
 using AutoProdScripts.Services.AzureDevOps;
 using AutoProdScripts.Services.Discovery;
@@ -52,6 +53,7 @@ public partial class MainWindow : Window
         Closed += (_, _) => ThemeService.ThemeChanged -= OnThemeChanged;
         Closed += (_, _) => Queries.CancelRunning();
         SqlEditor.TextChanged += SqlEditor_TextChanged;
+        EditorZoom.Attach(SqlEditor);
         Loaded += async (_, _) => await OnLoadedAsync();
         PreviewKeyDown += MainWindow_PreviewKeyDown;
     }

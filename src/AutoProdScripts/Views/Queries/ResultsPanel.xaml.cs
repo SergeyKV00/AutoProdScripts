@@ -12,6 +12,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AutoProdScripts.Core.Execution;
+using AutoProdScripts.Themes;
 using Microsoft.Win32;
 
 namespace AutoProdScripts.Views.Queries;
@@ -378,6 +379,7 @@ public partial class ResultsPanel : UserControl
         var menu = new ContextMenu();
         menu.Items.Add(copy);
         menu.Items.Add(copyWithHeader);
+        AddContentItems(grid, set, menu);
         menu.Opened += (_, _) => copy.IsEnabled = copyWithHeader.IsEnabled = grid.SelectedCells.Count > 0;
         grid.ContextMenu = menu;
 
@@ -392,6 +394,64 @@ public partial class ResultsPanel : UserControl
 
         grid.ItemsSource = set.Rows;
         return grid;
+    }
+
+    /// <summary>«Посмотреть как JSON / XML» для ячейки, на которой открыли меню.</summary>
+    private static void AddContentItems(DataGrid grid, QueryResultSet set, ContextMenu menu)
+    {
+        string? text = null;
+        var json = new MenuItem { Header = "Посмотреть как JSON" };
+        json.Click += (_, _) => ShowContent(CellContentKind.Json);
+        var xml = new MenuItem { Header = "Посмотреть как XML" };
+        xml.Click += (_, _) => ShowContent(CellContentKind.Xml);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(json);
+        menu.Items.Add(xml);
+
+        // С клавиатуры источник — ячейка с фокусом, мышью — то, что под курсором.
+        grid.ContextMenuOpening += (_, e) =>
+        {
+            text = null;
+            if (e.OriginalSource is DependencyObject source && FindParent<DataGridCell>(source) is { Column: not null } cell)
+            {
+                // Правая кнопка сама ячейку не выделяет, и меню относилось бы к другой.
+                if (!cell.IsSelected && grid.SelectionUnit != DataGridSelectionUnit.FullRow)
+                {
+                    grid.UnselectAllCells();
+                    cell.IsSelected = true;
+                }
+
+                // Строки — разные массивы: ищем по самой ссылке.
+                var row = -1;
+                for (var i = 0; i < set.Rows.Count && row < 0; i++)
+                {
+                    if (ReferenceEquals(set.Rows[i], cell.DataContext))
+                        row = i;
+                }
+
+                if (row >= 0)
+                    text = CellContent.TextOf(set, row, grid.Columns.IndexOf(cell.Column));
+            }
+
+            var kind = CellContent.Guess(text);
+            json.IsEnabled = kind == CellContentKind.Json;
+            xml.IsEnabled = kind == CellContentKind.Xml;
+        };
+
+        void ShowContent(CellContentKind kind)
+        {
+            if (text is null)
+                return;
+            var view = CellContent.Format(text, kind);
+            var name = kind == CellContentKind.Json ? "JSON" : "XML";
+            new TextPreviewWindow("Значение ячейки — " + name, view.Text,
+                view.Error is null ? $"{name} с отступами. Исходное значение копируется из таблицы."
+                    : view.Error + " Показано как есть.",
+                kind == CellContentKind.Json ? SqlHighlightingLoader.Json() : SqlHighlightingLoader.Xml())
+            {
+                Owner = Window.GetWindow(grid)
+            }.ShowDialog();
+        }
     }
 
     private static Binding CellBinding(int column, int limit) => new($"[{column}]")
@@ -418,15 +478,17 @@ public partial class ResultsPanel : UserControl
         }
     }
 
-    private static bool IsInside<T>(DependencyObject element) where T : DependencyObject
+    private static bool IsInside<T>(DependencyObject element) where T : DependencyObject => FindParent<T>(element) is not null;
+
+    private static T? FindParent<T>(DependencyObject element) where T : DependencyObject
     {
         for (var current = element; current is Visual; current = VisualTreeHelper.GetParent(current))
         {
-            if (current is T)
-                return true;
+            if (current is T found)
+                return found;
         }
 
-        return false;
+        return null;
     }
 
     // Сама подбирается не шире этого…

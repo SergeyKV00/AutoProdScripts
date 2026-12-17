@@ -33,6 +33,7 @@ public partial class ChainView
         _sqlTimer.Tick += (_, _) => SqlSettled();
         StepEditor.TextChanged += (_, _) => StepSqlChanged();
         SqlEditorCommands.Attach(StepEditor);
+        EditorZoom.Attach(StepEditor);
         SqlCompletion.Attach(StepEditor, CompletionTarget);
         StepSearch.Attach(StepEditor);
         _stepErrors = new SqlErrorHighlighter(StepEditor);
@@ -56,6 +57,8 @@ public partial class ChainView
         // Вкладок цепочек может быть много: закрытая не должна держаться подпиской на тему.
         Unloaded += (_, _) => ThemeService.ThemeChanged -= ApplyHighlighting;
     }
+
+    private void ResetZoom_Click(object sender, RoutedEventArgs e) => EditorZoom.Reset(StepEditor);
 
     private void ApplyHighlighting() =>
         StepEditor.SyntaxHighlighting = SqlHighlightingLoader.GetDefinition()

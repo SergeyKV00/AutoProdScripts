@@ -45,6 +45,8 @@ public partial class QueriesView
             }
         };
         SqlEditorCommands.Attach(Editor);
+        EditorZoom.Attach(Editor);
+        EditorZoom.Attach(PreviewEditor);
         SqlCompletion.Attach(Editor, CompletionTarget);
         EditorSearch.Attach(Editor);
         _editorErrors = new SqlErrorHighlighter(Editor);
@@ -52,6 +54,8 @@ public partial class QueriesView
         App.Connections.Changed += SqlSchemas.Clear;
         Editor.ContextMenu = EditorMenu();
     }
+
+    private void ResetZoom_Click(object sender, RoutedEventArgs e) => EditorZoom.Reset(Editor);
 
     private void SaveExplorerState()
     {

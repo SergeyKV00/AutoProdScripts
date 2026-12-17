@@ -168,12 +168,6 @@
               <Button x:Name="CancelButton" Content="■ Отмена" Click="Cancel_Click" Visibility="Collapsed"
                       Style="{StaticResource StopButton}" ToolTip="Остановить запрос"/>
             </Grid>
-            <!-- Виден, только когда через подключение вкладки можно изменять данные. -->
-            <Border x:Name="DataEditingBadge" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0"
-                    BorderThickness="2" CornerRadius="4" Padding="8,2" BorderBrush="{DynamicResource DangerBrush}"
-                    ToolTip="Запросы этой вкладки могут изменять данные. Перед изменением будет запрос подтверждения.">
-              <TextBlock Text="РЕЖИМ РЕДАКТИРОВАНИЯ" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
-            </Border>
             <TextBlock Text="Лимит строк" VerticalAlignment="Center" Margin="16,0,6,0"
                        Foreground="{DynamicResource FgMutedBrush}"/>
             <TextBox x:Name="MaxRowsBox" Width="70" Text="10000" VerticalAlignment="Center"/>
@@ -211,7 +205,13 @@
 
             <DockPanel Grid.Column="0">
               <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBrush}" Padding="8,4">
-                <TextBlock x:Name="CheckText" TextWrapping="Wrap" MaxHeight="60"/>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="{DynamicResource SqlEditorZoomText}" Click="ResetZoom_Click"
+                          Style="{StaticResource ToolbarButton}" Foreground="{DynamicResource FgMutedBrush}"
+                          Padding="6,0" Margin="8,0,0,0" VerticalAlignment="Bottom" Focusable="False"
+                          ToolTip="Масштаб редактора: Ctrl + колесо мыши. Щелчок — вернуть 100 %"/>
+                  <TextBlock x:Name="CheckText" TextWrapping="Wrap" MaxHeight="60"/>
+                </DockPanel>
               </Border>
               <!-- Редактор и рядом, по кнопке в «Параметрах», итоговый скрипт (QueriesView.Preview). -->
               <Grid>
@@ -221,7 +221,7 @@
                   <ColumnDefinition x:Name="PreviewColumn" Width="0"/>
                 </Grid.ColumnDefinitions>
                 <avalonEdit:TextEditor x:Name="Editor"
-                                       FontFamily="Consolas" FontSize="13"
+                                       FontFamily="Consolas"
                                        ShowLineNumbers="True" WordWrap="False"
                                        VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                        Background="{DynamicResource GlassBgBrush}"
@@ -250,7 +250,7 @@
                     </StackPanel>
                   </Border>
                   <avalonEdit:TextEditor x:Name="PreviewEditor" IsReadOnly="True"
-                                         FontFamily="Consolas" FontSize="13"
+                                         FontFamily="Consolas"
                                          ShowLineNumbers="True" WordWrap="False"
                                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                          Background="{DynamicResource PanelAltBrush}"

@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- Цвета — из палитры SqlMutedDark: для других тем их заменяет SqlHighlightingLoader. -->
+<SyntaxDefinition name="JSON-Muted" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+	<Color name="Name" foreground="#6CB6FF"/>
+	<Color name="String" foreground="#8FCBB0"/>
+	<Color name="Number" foreground="#D4B483"/>
+	<Color name="Literal" foreground="#C9A86C"/>
+	<Color name="Punctuation" foreground="#9AADC2"/>
+
+	<RuleSet>
+		<Rule color="Name">"(?&gt;(?:[^"\\]|\\.)*)"(?=\s*:)</Rule>
+		<Rule color="String">"(?&gt;(?:[^"\\]|\\.)*)"</Rule>
+		<Rule color="Literal">\b(?:true|false|null)\b</Rule>
+		<Rule color="Number">-?\b\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?</Rule>
+		<Rule color="Punctuation">[{}\[\]:,]</Rule>
+	</RuleSet>
+</SyntaxDefinition>

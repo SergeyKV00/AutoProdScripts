@@ -19,6 +19,9 @@ public sealed class AppSettings
 
     /// <summary>Несколько результатов запроса — друг под другом, а не вкладками.</summary>
     public bool StackedResults { get; set; }
+
+    /// <summary>Размер шрифта SQL-редакторов (Ctrl + колесо мыши); 0 — обычный.</summary>
+    public double SqlEditorFontSize { get; set; }
     public AzureAuthMode AuthMode { get; set; } = AzureAuthMode.Pat;
     public List<SavedReviewer> SavedReviewers { get; set; } = new();
 

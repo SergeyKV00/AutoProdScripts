@@ -7,15 +7,15 @@ using ICSharpCode.AvalonEdit.Highlighting.Xshd;
 namespace AutoProdScripts.Themes;
 
 /// <summary>
-/// Loads the muted SQL highlighting definition shipped as an embedded resource
-/// and recolors it for the active theme.
+/// Loads the muted highlighting definitions (SQL, and JSON / XML for cell values) shipped as
+/// embedded resources and recolors them for the active theme.
 /// </summary>
 public static class SqlHighlightingLoader
 {
     public const string DefinitionName = "SQL-Muted";
-    private const string ResourceName = "AutoProdScripts.Resources.SqlMutedDark.xshd";
+    private const string SqlResource = "SqlMutedDark";
 
-    private static readonly Dictionary<AppTheme, IHighlightingDefinition> Cache = new();
+    private static readonly Dictionary<(string Resource, AppTheme Theme), IHighlightingDefinition> Cache = new();
 
     // Цвета тёмной палитры из xshd -> цвета для остальных тем.
     private static readonly string[] DarkColors =
@@ -29,13 +29,19 @@ public static class SqlHighlightingLoader
 
     public static IHighlightingDefinition? GetDefinition() => GetDefinition(ThemeService.Current);
 
-    public static IHighlightingDefinition? GetDefinition(AppTheme theme)
+    public static IHighlightingDefinition? GetDefinition(AppTheme theme) => Load(SqlResource, theme);
+
+    public static IHighlightingDefinition? Json() => Load("JsonMuted", ThemeService.Current);
+
+    public static IHighlightingDefinition? Xml() => Load("XmlMuted", ThemeService.Current);
+
+    private static IHighlightingDefinition? Load(string resource, AppTheme theme)
     {
-        if (Cache.TryGetValue(theme, out var cached))
+        if (Cache.TryGetValue((resource, theme), out var cached))
             return cached;
 
         var asm = Assembly.GetExecutingAssembly();
-        using var stream = asm.GetManifestResourceStream(ResourceName);
+        using var stream = asm.GetManifestResourceStream($"AutoProdScripts.Resources.{resource}.xshd");
         if (stream is null)
             return null;
 
@@ -49,10 +55,10 @@ public static class SqlHighlightingLoader
 
         using var reader = XmlReader.Create(new StringReader(xshd));
         var definition = HighlightingLoader.Load(reader, HighlightingManager.Instance);
-        if (theme == AppTheme.Dark)
+        if (resource == SqlResource && theme == AppTheme.Dark)
             HighlightingManager.Instance.RegisterHighlighting(DefinitionName, [".sql"], definition);
 
-        Cache[theme] = definition;
+        Cache[(resource, theme)] = definition;
         return definition;
     }
 }
