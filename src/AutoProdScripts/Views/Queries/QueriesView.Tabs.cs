@@ -133,9 +133,9 @@ public partial class QueriesView
         doc.Database = from.Database;
     }
 
-    private QueryDocument CreateDraft(string sql, string name)
+    private QueryDocument CreateDraft(string sql, string name, bool formed = false)
     {
-        var doc = new QueryDocument { DraftText = sql, DraftName = name.Length > 0 ? name : UniqueDraftName() };
+        var doc = new QueryDocument { DraftText = sql, DraftName = name.Length > 0 ? name : UniqueDraftName(), Formed = formed };
         SetText(doc, sql);
         InheritConnection(doc);
         return AddDocument(doc);
@@ -211,6 +211,24 @@ public partial class QueriesView
         var doc = CreateScriptDocument(script);
         AddDocument(doc);
         ShowOpened(doc, script);
+    }
+
+    /// <summary>
+    /// Готовый скрипт цепочки — в новой обычной вкладке: дальше правка и запуск по общим правилам.
+    /// Сам он не запускается.
+    /// </summary>
+    private void OpenFormedScript(FormedScript script)
+    {
+        var doc = CreateDraft(script.Sql, script.Title, formed: true);
+        // Подключение — то, откуда данные; неизвестно — без него, а не «как у соседней вкладки».
+        doc.Regional = false;
+        doc.ConnectionId = null;
+        doc.Database = string.Empty;
+        if (script.ConnectionId is { } id && App.Connections.GetAll().Any(p => p.Id == id))
+            SetConnection(doc, id, script.Database);
+        ActivateDocument(doc);
+        doc.Results.Summary = (doc.ConnectionId is null ? "Выберите подключение. " : string.Empty)
+                              + "Скрипт не выполнялся: проверьте его. После перезапуска вкладка не восстановится — нужный скрипт сохраните.";
     }
 
     private static QueryDocument CreateScriptDocument(LibraryScript script, bool preview = false)
@@ -304,6 +322,7 @@ public partial class QueriesView
         view.Open(chain);
         view.NewScriptRequested += () => NewScript();
         view.LinkOpenRequested += OpenScript;
+        view.FormedScriptRequested += OpenFormedScript;
         var doc = new QueryDocument(view) { Pinned = pinned, Preview = preview };
         view.BusyChanged += busy =>
         {
@@ -872,6 +891,10 @@ public partial class QueriesView
                 continue;
             }
 
+            // В тексте данные из результатов — на диск они не пишутся.
+            if (doc is { Formed: true, Saved: null })
+                continue;
+
             var text = doc.Document.Text;
             tabs.Add(new OpenTabState
             {
@@ -923,7 +946,7 @@ public partial class QueriesView
 
     /// <summary>
     /// Перед закрытием окна. Тексты вкладок восстановятся при следующем запуске, поэтому спрашиваем
-    /// только про цепочки и выполняющиеся запросы.
+    /// только про то, что не восстановится (цепочки, исправленные готовые скрипты), и выполняющиеся запросы.
     /// </summary>
     /// <returns>false — окно не закрываем.</returns>
     public bool ConfirmClose()
@@ -931,7 +954,7 @@ public partial class QueriesView
         if (!_initialized)
             return true;
 
-        foreach (var open in _documents.Where(d => d.Chain is { IsModified: true }).ToList())
+        foreach (var open in _documents.Where(d => d.Chain is { IsModified: true } || d is { Formed: true, Saved: null, IsModified: true }).ToList())
         {
             ActivateDocument(open);
             if (!AskSave(open, "Выход"))

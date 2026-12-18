@@ -3,9 +3,10 @@ namespace AutoProdScripts.Core.Library;
 /// <summary>Общее для скриптов и цепочек: то, по чему их ищут и группируют.</summary>
 public abstract class LibraryItem
 {
-    public const int CurrentVersion = 1;
+    /// <summary>Самая новая версия формата, которую приложение понимает.</summary>
+    public const int CurrentVersion = 2;
 
-    public int Version { get; set; } = CurrentVersion;
+    public int Version { get; set; } = 1;
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
@@ -18,6 +19,12 @@ public abstract class LibraryItem
 
     /// <summary>Связанные скрипты (и у скрипта, и у цепочки), по одной связи на скрипт.</summary>
     public List<ScriptLink> Links { get; set; } = new();
+
+    /// <summary>
+    /// Версия формата для этой записи. Больше 1 — только если в ней есть то, что прежние версии приложения
+    /// молча потеряли бы: такой файл они откажутся читать, а остальные прочтут.
+    /// </summary>
+    internal virtual int RequiredVersion => 1;
 
     /// <summary>false — в файле не хватает обязательных частей.</summary>
     internal virtual bool IsComplete => Id != Guid.Empty && Name is not null && Description is not null

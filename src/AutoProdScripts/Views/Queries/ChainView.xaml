@@ -116,7 +116,13 @@
             <TextBlock Text="Шаги" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,6"
                        Foreground="{DynamicResource FgBrush}"/>
             <StackPanel x:Name="StepsHost"/>
-            <Button Content="＋ Добавить шаг" Click="AddStep_Click" HorizontalAlignment="Left" Margin="0"/>
+            <WrapPanel>
+              <Button Content="＋ Добавить шаг" Click="AddStep_Click" Margin="0,0,8,0"
+                      ToolTip="Запрос «только чтение», который выполняется на сервере"/>
+              <Button Content="＋ Формирование SQL" Click="AddTemplateStep_Click" Margin="0"
+                      Style="{StaticResource SecondaryButton}"
+                      ToolTip="Готовит SQL по шаблону из параметров и данных предыдущих шагов. Ничего не выполняет"/>
+            </WrapPanel>
           </StackPanel>
         </ScrollViewer>
           <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
@@ -137,6 +143,9 @@
                           Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/>
                   <Button x:Name="RevertButton" Content="Отменить правки" Click="Revert_Click"
                           Style="{StaticResource SecondaryButton}" Margin="0"/>
+                  <Button x:Name="InsertFieldButton" Content="Вставить поле ▾" Click="InsertField_Click"
+                          Style="{StaticResource SecondaryButton}" Margin="0"
+                          ToolTip="Вставить в шаблон колонку предыдущего шага или общий параметр"/>
                 </WrapPanel>
               </StackPanel>
             </Border>

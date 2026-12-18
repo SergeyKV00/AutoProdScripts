@@ -119,12 +119,15 @@ public partial class ChainView
         StepTitle.Text = step switch
         {
             null => "Добавьте шаг — здесь появится его SQL.",
+            { IsTemplate: true } => $"Шаг {number}: SQL-шаблон, на сервере не выполняется. Название:",
             { Inline: not null } => $"Шаг {number}: скрипт хранится в цепочке. Название:",
             _ when library is null => $"Шаг {number}: скрипт удалён из библиотеки — выберите другой.",
             _ => $"Шаг {number}: из библиотеки «{library.Name}»" + (changed ? " · изменён, не сохранён" : string.Empty)
         };
 
-        Show(ToLibraryButton, step?.Inline is not null);
+        // Шаблон — не скрипт: в библиотеке его нельзя было бы запустить.
+        Show(ToLibraryButton, step is { Inline: not null, IsTemplate: false });
+        Show(InsertFieldButton, step?.IsTemplate == true);
         Show(UpdateLibraryButton, changed);
         Show(KeepInChainButton, library is not null);
         Show(RevertButton, changed);
@@ -137,10 +140,18 @@ public partial class ChainView
         }
 
         var sql = step is null ? string.Empty : StepEditor.Text;
+        if (step is { IsTemplate: true } && !string.IsNullOrWhiteSpace(sql))
+        {
+            CheckTemplate(step);
+            return;
+        }
+
         _stepErrors?.Show(sql);
         if (string.IsNullOrWhiteSpace(sql))
         {
-            SetStepCheck(step is null ? string.Empty : "Напишите SQL шага.", "FgMutedBrush");
+            SetStepCheck(step is null ? string.Empty
+                : step.IsTemplate ? "Напишите SQL-шаблон, например: UPDATE Users SET Phone = {{@NewPhone}} WHERE UserID = {{UserID}};"
+                : "Напишите SQL шага.", "FgMutedBrush");
             return;
         }
 
@@ -424,6 +435,15 @@ public partial class ChainView
         if (SelectedStep is not { } step)
             return null;
         var index = _chain.Steps.IndexOf(step);
+        // У шаблона подключения нет: подсказываем по базе ближайшего предыдущего запроса.
+        if (step.IsTemplate)
+        {
+            if (QueryStepsBefore(index).LastOrDefault().Step is not { } previous)
+                return new SqlCompletionTarget(null, null, DbProvider.SqlServer, [], []);
+            step = previous;
+            index = 0;
+        }
+
         var temps = _chain.Steps.Take(Math.Max(index, 0))
             .Select(s => s.OutputTable.Trim())
             .Where(t => t.StartsWith('#'))

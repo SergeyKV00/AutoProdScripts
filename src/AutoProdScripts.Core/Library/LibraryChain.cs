@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AutoProdScripts.Core.Library;
 
 /// <summary>
@@ -16,12 +18,30 @@ public sealed class ChainBinding
     public ChainBinding Clone() => (ChainBinding)MemberwiseClone();
 }
 
+public enum ChainStepKind
+{
+    /// <summary>Скрипт «только чтение», который выполняется на сервере.</summary>
+    Query,
+
+    /// <summary>Формирование SQL: готовит текст по шаблону. К серверу не обращается и ничего не выполняет.</summary>
+    SqlTemplate
+}
+
 public sealed class ChainStep
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ChainStepKind Kind { get; set; }
+
+    [JsonIgnore]
+    public bool IsTemplate => Kind == ChainStepKind.SqlTemplate;
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ScriptId { get; set; }
 
-    /// <summary>Скрипт, хранящийся только в этой цепочке. Если задан, <see cref="ScriptId"/> не используется.</summary>
+    /// <summary>
+    /// Скрипт, хранящийся только в этой цепочке. Если задан, <see cref="ScriptId"/> не используется.
+    /// У шага «Формирование SQL» здесь всегда шаблон — <see cref="Chains.SqlTemplate"/>.
+    /// </summary>
     public LibraryScript? Inline { get; set; }
 
     /// <summary>Пусто — подключение, указанное в самом скрипте.</summary>
@@ -61,6 +81,7 @@ public sealed class ChainStep
     /// <summary>Имя вида #employees, под которым результат будет доступен следующим шагам.</summary>
     public string OutputTable { get; set; } = string.Empty;
 
+    /// <summary>Источники параметров, а у шага «Формирование SQL» — плейсхолдеров (имя без скобок).</summary>
     public List<ChainBinding> Bindings { get; set; } = new();
 
     public ChainStep Clone()
@@ -79,10 +100,13 @@ public sealed class LibraryChain : LibraryItem
 
     public List<ChainStep> Steps { get; set; } = new();
 
+    internal override int RequiredVersion => Steps.Any(s => s.IsTemplate) ? 2 : 1;
+
     internal override bool IsComplete =>
         base.IsComplete && Parameters is not null && Steps is not null
         && Steps.All(s => s is { ConnectionName: not null, RegionDatabase: not null, EmptyMessage: not null, OutputTable: not null, Bindings: not null }
-                          && s.Inline is null or { IsComplete: true });
+                          && Enum.IsDefined(s.Kind)
+                          && (s.Inline is null ? !s.IsTemplate : s.Inline.IsComplete));
 
     public LibraryChain Clone()
     {

@@ -19,7 +19,11 @@ public sealed record ChainStepResult(
     string ConnectionName,
     ChainStepStatus Status,
     string Message,
-    QueryResult? Result);
+    QueryResult? Result)
+{
+    /// <summary>Готовый скрипт шага «Формирование SQL». Содержит данные: не логировать и не сохранять.</summary>
+    public string? Script { get; init; }
+}
 
 /// <summary>
 /// Шаг-источник вернул несколько разных строк — нужно выбрать одну. Выбор делается один раз:
@@ -39,7 +43,10 @@ public sealed class ChainRunRequest
     public required LibraryChain Chain { get; init; }
     public required Func<Guid, LibraryScript?> FindScript { get; init; }
 
-    /// <summary>Бросает <see cref="InvalidOperationException"/>, если подключения нет.</summary>
+    /// <summary>
+    /// Бросает <see cref="InvalidOperationException"/>, если подключения нет. Для шагов «Формирование SQL»
+    /// не вызывается.
+    /// </summary>
     public required Func<ChainStep, LibraryScript, StepConnection> Connect { get; init; }
 
     /// <summary>Выключенные условные общие параметры: их части в скриптах шагов не выполняются.</summary>
@@ -56,9 +63,10 @@ public sealed class ChainRunRequest
 
 /// <summary>
 /// Выполняет шаги по очереди. Каждый шаг — отдельное подключение (возможно, на другом кластере)
-/// со своей откатываемой транзакцией; данные между ними переносит приложение.
+/// со своей откатываемой транзакцией; данные между ними переносит приложение. Шаг «Формирование SQL»
+/// на сервер не ходит: он только готовит текст.
 /// </summary>
-public static class ChainRunner
+public static partial class ChainRunner
 {
     private sealed class StopStep(string message) : Exception(message);
 
@@ -73,12 +81,14 @@ public static class ChainRunner
             throw new InvalidOperationException(string.Join(Environment.NewLine, plan.Problems));
 
         // Подключения и введённые значения проверяем до первого запроса, а не на середине цепочки.
-        var connections = plan.Steps.Select(s => request.Connect(s.Step, s.Script)).ToList();
+        var connections = plan.Steps.Select(s => s.Template is null ? request.Connect(s.Step, s.Script) : null).ToList();
         var values = new Dictionary<string, string?>(request.Values, StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < plan.Steps.Count; i++)
         {
             foreach (var input in plan.Steps[i].Inputs.Where(x => x.FromStep is null))
                 CommonValue(plan, plan.Steps[i], input, values).ToSqlParameter();
+            foreach (var field in plan.Steps[i].Template?.Fields.Where(x => x.FromStep is null) ?? [])
+                CommonLiteral(plan, field, values);
         }
 
         var results = new List<ChainStepResult>();
@@ -90,6 +100,7 @@ public static class ChainRunner
             var step = plan.Steps[index];
             var result = stopped
                 ? Report(ChainStepStatus.Skipped, "Не выполнялся.", null)
+                : step.Template is not null ? FormScript()
                 : await RunStepAsync();
             results.Add(result);
             progress?.Report(result);
@@ -98,7 +109,21 @@ public static class ChainRunner
                       || result.Status == ChainStepStatus.Empty && step.Step.StopWhenEmpty;
 
             ChainStepResult Report(ChainStepStatus status, string message, QueryResult? query) =>
-                new(index, step.Script.Name, connections[index].Name, status, message, query);
+                new(index, step.Script.Name, connections[index]?.Name ?? string.Empty, status, message, query);
+
+            ChainStepResult FormScript()
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var (script, message) = BuildScript(plan, step, results, chosenRows, values, cancellationToken);
+                    return Report(ChainStepStatus.Succeeded, message, null) with { Script = script };
+                }
+                catch (StopStep ex)
+                {
+                    return Report(ChainStepStatus.Failed, ex.Message, null);
+                }
+            }
 
             async Task<ChainStepResult> RunStepAsync()
             {
@@ -116,8 +141,8 @@ public static class ChainRunner
 
                     query = await QueryRunner.RunAsync(new QueryRequest
                     {
-                        ConnectionString = connections[index].ConnectionString,
-                        CommandTimeoutSeconds = connections[index].CommandTimeoutSeconds,
+                        ConnectionString = connections[index]!.ConnectionString,
+                        CommandTimeoutSeconds = connections[index]!.CommandTimeoutSeconds,
                         Sql = step.Script.Sql,
                         Parameters = parameters,
                         InputTables = step.TableSources.Select(s => TableFromStep(plan, s, results)).ToList(),
@@ -193,7 +218,7 @@ public static class ChainRunner
             .ToList();
         // Строки различаются только тем, что из них действительно берут. Отсутствующая колонка
         // станет ошибкой того шага, которому она нужна.
-        var used = uses.Select(u => ColumnIndex(set, u.Column)).Where(i => i >= 0).Distinct().ToList();
+        var used = UsedColumns(plan, set, source);
         var rows = set.Rows.DistinctBy(row => RowKey(row, used)).ToList();
 
         var selected = 0;

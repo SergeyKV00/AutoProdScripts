@@ -205,7 +205,7 @@ public sealed class ScriptLibrary
 
     private static void Prepare(LibraryItem item, IEnumerable<LibraryItem> siblings, string noName, string kind)
     {
-        item.Version = LibraryItem.CurrentVersion;
+        item.Version = item.RequiredVersion;
         item.Name = item.Name.Trim();
         item.Group = NormalizeGroup(item.Group);
         item.Description = item.Description.Trim();

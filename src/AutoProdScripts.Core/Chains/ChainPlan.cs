@@ -9,13 +9,26 @@ namespace AutoProdScripts.Core.Chains;
 /// <param name="FromStep">Номер шага-источника с нуля; null — общий параметр.</param>
 public sealed record StepInput(string Parameter, int? FromStep, string Source);
 
+/// <summary>Плейсхолдер шаблона и откуда берётся его значение.</summary>
+/// <param name="FromStep">Номер шага-источника с нуля; null — общий параметр.</param>
+/// <param name="Source">Колонка шага или имя общего параметра.</param>
+/// <param name="Unchecked">
+/// Источник найден сам, а эти шаги заранее не показывают всех колонок (SELECT *): если такая колонка окажется
+/// и там, источник неоднозначен.
+/// </param>
+public sealed record TemplateField(string Name, int? FromStep, string Source, IReadOnlyList<int> Unchecked);
+
+public sealed record PlannedTemplate(SqlTemplate Text, IReadOnlyList<TemplateField> Fields);
+
 /// <param name="Preview">Текст шага для показа: без частей выключенных параметров и без пустых строк на их месте.</param>
+/// <param name="Template">Задан у шага «Формирование SQL»; такой шаг на сервер не отправляется.</param>
 public sealed record PlannedStep(
     ChainStep Step,
     LibraryScript Script,
     IReadOnlyList<StepInput> Inputs,
     IReadOnlyList<int> TableSources,
-    string Preview);
+    string Preview,
+    PlannedTemplate? Template = null);
 
 /// <summary>
 /// Разбор цепочки до обращения к серверам: всё, что можно проверить заранее, проверяется здесь.
@@ -23,7 +36,7 @@ public sealed record PlannedStep(
 /// <param name="OptionalParameters">
 /// Общие параметры, которые можно выключить: во всех шагах они стоят только в условных частях («--?»).
 /// </param>
-public sealed record ChainPlan(
+public sealed partial record ChainPlan(
     IReadOnlyList<PlannedStep> Steps,
     IReadOnlyList<ScriptParameter> CommonParameters,
     IReadOnlyList<string> Problems,
@@ -44,6 +57,8 @@ public sealed record ChainPlan(
         var common = new List<ScriptParameter>();
         var problems = new List<string>();
         var outputs = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // Место в steps по номеру шага цепочки: пока есть ошибки, они могут не совпадать.
+        var places = new Dictionary<int, int>();
         // Общий параметр можно выключить, только если он условный во всех шагах, где берётся.
         var optional = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         // Имена параметров в SQL Server не зависят от регистра — и набор выключенных тоже.
@@ -62,6 +77,14 @@ public sealed record ChainPlan(
             if (script is null)
             {
                 problems.Add($"{title}: не выбран скрипт или он удалён из библиотеки.");
+                continue;
+            }
+
+            if (step.IsTemplate)
+            {
+                // Источники находим после остальных шагов: нужны все общие параметры.
+                places[index] = steps.Count;
+                steps.Add(new PlannedStep(step, script, [], [], script.Sql, new PlannedTemplate(SqlTemplate.Parse(script.Sql), [])));
                 continue;
             }
 
@@ -129,6 +152,8 @@ public sealed record ChainPlan(
                     var source = chain.Steps.FindIndex(s => s.Id == sourceId);
                     if (source < 0 || source >= index)
                         problems.Add($"{title}: параметр {name} берётся из шага, который не выполняется раньше.");
+                    else if (chain.Steps[source].IsTemplate)
+                        problems.Add($"{title}: параметр {name} берётся из шага {source + 1}, а он только формирует SQL и данных не возвращает.");
                     else if (binding.Source.Trim().Length == 0)
                         problems.Add($"{title}: для параметра {name} не указана колонка шага {source + 1}.");
                     else if (used)
@@ -165,8 +190,12 @@ public sealed record ChainPlan(
                     problems.Add($"{title}: имя {output} уже занято другим шагом.");
             }
 
+            places[index] = steps.Count;
             steps.Add(new PlannedStep(step, script, inputs, tables, preview));
         }
+
+        foreach (var (index, place) in places.Where(p => steps[p.Value].Template is not null).OrderBy(p => p.Key))
+            steps[place] = ResolveTemplate(chain, index, steps, places, common, optional, problems);
 
         var optionalNames = common.Where(p => optional.GetValueOrDefault(p.Name)).Select(p => p.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

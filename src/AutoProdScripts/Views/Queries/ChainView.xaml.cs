@@ -155,6 +155,7 @@ public partial class ChainView : UserControl
     {
         _loading = true;
         StepsHost.Children.Clear();
+        _autoFields.Clear();
         var scripts = App.Library.GetAll()
             .OrderBy(s => s.Group, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -181,8 +182,13 @@ public partial class ChainView : UserControl
         buttons.Children.Add(SmallButton("✕", "Убрать шаг", true, () => RemoveStep(index)));
         var head = new DockPanel();
         head.Children.Add(buttons);
-        head.Children.Add(Text($"Шаг {index + 1}", "FgBrush", bold: true));
+        head.Children.Add(Text($"Шаг {index + 1}" + (step.IsTemplate ? " · Формирование SQL" : string.Empty), "FgBrush", bold: true));
         panel.Children.Add(head);
+        if (step.IsTemplate)
+        {
+            AddTemplateFields(panel, index);
+            return Card(step, panel);
+        }
 
         panel.Children.Add(Caption("Скрипт"));
         var script = new ComboBox();
@@ -245,7 +251,11 @@ public partial class ChainView : UserControl
 
         if (selected is not null && !string.IsNullOrWhiteSpace(selected.Sql))
             AddBindings(panel, index, selected);
+        return Card(step, panel);
+    }
 
+    private Border Card(ChainStep step, StackPanel panel)
+    {
         var card = new Border
         {
             Child = panel,
@@ -393,11 +403,11 @@ public partial class ChainView : UserControl
             var source = new ComboBox();
             source.Items.Add(new ComboBoxItem { Content = "Общий параметр" });
             source.SelectedIndex = 0;
-            for (var previous = 0; previous < index; previous++)
+            foreach (var (previous, number) in QueryStepsBefore(index))
             {
-                var item = new ComboBoxItem { Content = $"Колонка шага {previous + 1}", Tag = _chain.Steps[previous].Id };
+                var item = new ComboBoxItem { Content = $"Колонка шага {number}", Tag = previous.Id };
                 source.Items.Add(item);
-                if (binding?.FromStep == _chain.Steps[previous].Id)
+                if (binding?.FromStep == previous.Id)
                     source.SelectedItem = item;
             }
 
@@ -463,9 +473,10 @@ public partial class ChainView : UserControl
         UpdateTitle();
     }
 
-    private void AddStep_Click(object sender, RoutedEventArgs e)
+    private void AddStep_Click(object sender, RoutedEventArgs e) => AppendStep(new ChainStep { Inline = new LibraryScript() });
+
+    private void AppendStep(ChainStep step)
     {
-        var step = new ChainStep { Inline = new LibraryScript() };
         _chain.Steps.Add(step);
         _selectedStep = step.Id;
         Structural();
@@ -505,9 +516,11 @@ public partial class ChainView : UserControl
             CommonHost.Children.Add(Caption("Пока нет."));
         }
 
+        ShowAutoFields(plan);
         var connections = App.Connections.GetAll();
         var noDatabase = plan.Steps
-            .Where(s => s.Step.Database.Length == 0
+            .Where(s => s.Template is null
+                        && s.Step.Database.Length == 0
                         && StepProfile(s.Step, s.Script, connections) is { IsClusterLevel: true }
                         && AutoProdScripts.Core.Sql.DatabaseChoice.IsMissing(s.Script.Sql))
             .Select(s => _chain.Steps.FindIndex(x => x.Id == s.Step.Id) + 1)
@@ -729,9 +742,10 @@ public partial class ChainView : UserControl
 
         var text = string.Join(Environment.NewLine + Environment.NewLine, plan.Steps.Select((step, i) =>
             // Название — в одну строку, чтобы не выйти из комментария.
-            $"-- ===== Шаг {i + 1}: {step.Script.Name.ReplaceLineEndings(" ")} ====={Environment.NewLine}"
+            $"-- ===== Шаг {i + 1}: {step.Script.Name.ReplaceLineEndings(" ")}"
+            + $"{(step.Template is null ? string.Empty : " (шаблон, не выполняется)")} ====={Environment.NewLine}"
             + step.Preview.TrimEnd()));
-        var hasParts = plan.Steps.Any(s => ConditionalFragments.Find(s.Preview).Parts.Count > 0);
+        var hasParts = plan.Steps.Any(s => s.Template is null && ConditionalFragments.Find(s.Preview).Parts.Count > 0);
         var note = SqlPreviewWindow.Describe(disabled.ToList(), hasParts || disabled.Count > 0);
         new SqlPreviewWindow(text, note) { Owner = OwnerWindow }.ShowDialog();
     }
@@ -761,7 +775,8 @@ public partial class ChainView : UserControl
         }
 
         var connections = App.Connections.GetAll();
-        var profiles = new List<DbConnectionProfile?>();
+        // По номеру шага; у «Формирования SQL» подключения нет.
+        var profiles = new DbConnectionProfile?[plan.Steps.Count];
         var request = new ChainRunRequest
         {
             Chain = Collect(),
@@ -780,7 +795,7 @@ public partial class ChainView : UserControl
                     var (target, regional) = RegionTargets.Build(code, template);
                     if (target.Error is not null || regional is null)
                         throw new InvalidOperationException($"Шаг {number}, регион {code}: {target.Error}");
-                    profiles.Add(regional);
+                    profiles[number - 1] = regional;
                     return new StepConnection($"{code}: {regional.Name}", target.ConnectionString, target.CommandTimeoutSeconds);
                 }
 
@@ -792,7 +807,7 @@ public partial class ChainView : UserControl
                 var password = profile.AuthMode == DbAuthMode.SqlLogin ? App.Connections.LoadPassword(profile.Id) : null;
                 if (profile.AuthMode == DbAuthMode.SqlLogin && password is null)
                     throw new InvalidOperationException($"Для подключения «{profile.Name}» не сохранён пароль.");
-                profiles.Add(profile);
+                profiles[number - 1] = profile;
                 return new StepConnection(profile.Name, ConnectionStringFactory.Build(profile, password), profile.CommandTimeoutSeconds);
             },
             Values = plan.CommonParameters.ToDictionary(p => p.Name, p => _runRows[p.Name].Text, StringComparer.OrdinalIgnoreCase),
@@ -816,7 +831,7 @@ public partial class ChainView : UserControl
             QueryLog.Info($"Цепочка: запуск, шагов {plan.Steps.Count}.");
             var progress = new Progress<ChainStepResult>(result => Results.Progress($"Выполнен шаг {result.Index + 1}…"));
             done.AddRange(await Task.Run(() => ChainRunner.RunAsync(request, progress, source.Token)));
-            ShowResults(done, profiles, watch.Elapsed);
+            ShowResults(plan, done, profiles, watch.Elapsed);
             QueryLog.Info($"Цепочка завершена за {ResultsPanel.Seconds(watch.Elapsed)}.");
             MarkRun();
         }
@@ -839,8 +854,9 @@ public partial class ChainView : UserControl
         }
     }
 
-    private void ShowResults(IReadOnlyList<ChainStepResult> results, IReadOnlyList<DbConnectionProfile?> profiles, TimeSpan elapsed)
+    private void ShowResults(ChainPlan plan, IReadOnlyList<ChainStepResult> results, DbConnectionProfile?[] profiles, TimeSpan elapsed)
     {
+        var targets = profiles.Select(p => p is null ? null : new ChainRunTarget(p.Id, p.Database)).ToArray();
         StepStatuses.Children.Clear();
         var sets = new List<(string, QueryResultSet)>();
         var messages = new List<string>();
@@ -853,13 +869,16 @@ public partial class ChainView : UserControl
                 ChainStepStatus.Failed => ("✖", "DangerBrush"),
                 _ => ("—", "FgMutedBrush")
             };
-            var environment = profiles.ElementAtOrDefault(result.Index) is { } profile
-                ? $" · {ConnectionUi.Target(profile)}"
-                : string.Empty;
-            var title = $"{result.Index + 1}. {result.Title}  [{result.ConnectionName}{environment}]";
+            var place = profiles[result.Index] is { } profile
+                ? $"{result.ConnectionName} · {ConnectionUi.Target(profile)}"
+                : plan.Steps[result.Index].Template is null ? result.ConnectionName : "формирование SQL";
+            var title = $"{result.Index + 1}. {result.Title}  [{place}]";
             var line = Text($"{mark} {title} — {result.Message}", brush);
             line.Margin = new Thickness(0, 2, 0, 2);
             StepStatuses.Children.Add(line);
+            // Сам текст — только в окне просмотра и новой вкладке: в сообщения и лог его не выводим.
+            if (result.Script is not null)
+                StepStatuses.Children.Add(ScriptActions(Formed(plan, result, results, targets)));
             messages.Add($"{title}: {result.Message}");
             if (result.Result is null)
                 continue;
@@ -874,7 +893,8 @@ public partial class ChainView : UserControl
 
         var failed = results.Any(r => r.Status == ChainStepStatus.Failed);
         Results.Show(sets, messages,
-            (failed ? "Ошибка в одном из шагов" : "Цепочка выполнена") + $" · {ResultsPanel.Seconds(elapsed)}",
+            (failed ? "Ошибка в одном из шагов" : "Цепочка выполнена") + $" · {ResultsPanel.Seconds(elapsed)}"
+            + (results.Any(r => r.Script is not null) ? " · SQL сформирован, не выполнялся" : string.Empty),
             openMessages: failed);
     }
 

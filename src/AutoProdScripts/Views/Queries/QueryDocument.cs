@@ -30,6 +30,12 @@ internal sealed class QueryDocument
 
     public string DraftName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Открыт из шага «Формирование SQL»: в тексте данные из результатов, поэтому на диск вкладка
+    /// не пишется, пока скрипт не сохранят в библиотеку.
+    /// </summary>
+    public bool Formed { get; init; }
+
     /// <summary>Свой документ — своя история Ctrl+Z.</summary>
     public TextDocument Document { get; } = new();
 

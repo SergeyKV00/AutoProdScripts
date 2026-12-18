@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AutoProdScripts.Core.Chains;
 using AutoProdScripts.Core.Completion;
 using System.Text.RegularExpressions;
 using AutoProdScripts.Core.Sql;
@@ -64,7 +65,7 @@ public enum ImportAction
     Skip
 }
 
-/// <param name="Problem">Замечание: скрипт не пройдёт проверку «только чтение» и не запустится.</param>
+/// <param name="Problem">Замечание: скрипт не пройдёт проверку и не запустится.</param>
 public sealed record ImportCandidate(LibraryItem Item, ImportState State, string? Problem);
 
 public sealed record ImportResult(int Added, int Updated, int Skipped, IReadOnlyList<string> Errors);
@@ -192,14 +193,17 @@ public static partial class LibraryExchange
             var state = local is null ? ImportState.New
                 : !usesChanged && Fingerprint(local) == Fingerprint(item) ? ImportState.Identical
                 : ImportState.Different;
-            var sql = item switch
-            {
-                LibraryScript script => [script.Sql],
-                LibraryChain chain => chain.Steps.Select(s => s.Inline?.Sql).OfType<string>().ToList(),
-                _ => new List<string>()
-            };
-            var rejected = sql.Any(text => !ReadOnlyValidator.Analyze(text).IsAllowed);
-            return new ImportCandidate(item, state, rejected ? "не проходит проверку «только чтение»" : null);
+            var steps = (item as LibraryChain)?.Steps ?? [];
+            var sql = item is LibraryScript script
+                ? [script.Sql]
+                : steps.Where(s => !s.IsTemplate).Select(s => s.Inline?.Sql).OfType<string>();
+            // Шаблоны шагов «Формирование SQL» не выполняются — у них своя проверка.
+            var problem = sql.Any(text => !ReadOnlyValidator.Analyze(text).IsAllowed)
+                ? "не проходит проверку «только чтение»"
+                : steps.Any(s => s.IsTemplate && SqlTemplate.Parse(s.Inline!.Sql).Check(repeated: false).Count > 0)
+                    ? "ошибка в шаблоне шага «Формирование SQL»"
+                    : null;
+            return new ImportCandidate(item, state, problem);
         }).ToList();
     }
 

@@ -64,6 +64,7 @@ internal class TextPreviewWindow : Window
         };
         buttons.Children.Add(copy);
         buttons.Children.Add(close);
+        Buttons = buttons;
 
         // Поиск (Ctrl+F) лежит поверх редактора, в той же ячейке.
         var search = new FindReplacePanel();
@@ -82,4 +83,6 @@ internal class TextPreviewWindow : Window
     }
 
     internal TextEditor Editor { get; }
+
+    protected StackPanel Buttons { get; }
 }
