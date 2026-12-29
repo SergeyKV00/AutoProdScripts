@@ -1,0 +1,121 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
+using AutoProdScripts.Core.Ai;
+using Microsoft.Data.Sqlite;
+
+namespace AutoProdScripts.Core.Tests;
+
+public sealed class AiHistoryTests : IDisposable
+{
+    private readonly AiSandbox _box = new();
+    private readonly AiCallContext _chat = new(AiCallSource.Chat, Guid.NewGuid());
+
+    public void Dispose() => _box.Dispose();
+
+    private void Raw(string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={_box.HistoryPath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    [Fact]
+    public void CallSurvivesReopening()
+    {
+        var connection = Guid.NewGuid();
+        var id = _box.History.Begin(_chat, new AiCallStart("search_objects", 3, connection, "Sales", "Пользователи 870101300123",
+            "SELECT 'Иванов' AS a"));
+        _box.History.Complete(id, new AiCallEnd(AiCallStatus.Ok, 5, true, 12, null));
+        _box.History.Begin(_chat, new AiCallStart("list_connections", 3));
+        _box.History.Dispose();
+
+        using var again = new AiHistoryStore(_box.HistoryPath);
+        var calls = again.Calls(_chat.SessionId);
+
+        Assert.Equal([1, 2], calls.Select(c => c.Number));
+        var first = calls[0];
+        Assert.Equal((AiCallSource.Chat, "search_objects", connection, "Sales"), (first.Source, first.Tool, first.ConnectionId!.Value, first.Database));
+        Assert.Equal((AiCallStatus.Ok, 5, true, 12L, 3L), (first.Status, first.Rows!.Value, first.Truncated, first.DurationMs!.Value, first.PolicyVersion));
+        Assert.Equal("Пользователи <скрыто>", first.Search);
+        Assert.Equal("SELECT '?' AS a", first.Sql);
+        Assert.Equal(AiCallStatus.Started, calls[1].Status);
+        Assert.InRange(first.StartedAt, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(1));
+    }
+
+    [Fact]
+    public async Task TwoStoresWriteTogether()
+    {
+        using var other = new AiHistoryStore(_box.HistoryPath);
+        const int count = 40;
+
+        // Одна сессия из двух соединений — самый жёсткий случай для нумерации.
+        await Task.WhenAll(new[] { _box.History, other }.Select(store => Task.Run(() =>
+        {
+            for (var i = 0; i < count; i++)
+                store.Complete(store.Begin(_chat, new AiCallStart("t", 1)), new AiCallEnd(AiCallStatus.Ok, i, false, 1, null));
+        })));
+
+        var calls = other.Calls(_chat.SessionId);
+        Assert.Equal(Enumerable.Range(1, 2 * count), calls.Select(c => c.Number));
+        Assert.All(calls, c => Assert.Equal(AiCallStatus.Ok, c.Status));
+    }
+
+    [Fact]
+    public void SessionBelongsToOneSource()
+    {
+        _box.History.Begin(_chat, new AiCallStart("t", 1));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            _box.History.Begin(_chat with { Source = AiCallSource.Mcp }, new AiCallStart("t", 1)));
+    }
+
+    [Fact]
+    public void NewerSchemaIsRefusedAndLeftAlone()
+    {
+        Raw("CREATE TABLE future (a); PRAGMA user_version = 99;");
+        var before = File.ReadAllBytes(_box.HistoryPath);
+
+        Assert.Throws<InvalidDataException>(() => _box.History.Begin(_chat, new AiCallStart("t", 1)));
+
+        Assert.Equal(before, File.ReadAllBytes(_box.HistoryPath));
+    }
+
+    [Fact]
+    public void FailedOpenIsRetried()
+    {
+        Raw("PRAGMA user_version = 99;");
+        Assert.Throws<InvalidDataException>(() => _box.History.Begin(_chat, new AiCallStart("t", 1)));
+        Raw("PRAGMA user_version = 0;");
+
+        _box.History.Begin(_chat, new AiCallStart("t", 1));
+        Assert.Single(_box.History.Calls(_chat.SessionId));
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static string RuleSid(FileSystemAccessRule rule) => rule.IdentityReference.Value;
+
+    [Fact]
+    public void FilesAreOnlyForCurrentUserAndSystem()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        _box.History.Begin(_chat, new AiCallStart("t", 1));
+        CheckRights();
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private void CheckRights()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        string[] expected = [identity.User!.Value, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Value];
+        foreach (var path in new[] { _box.HistoryPath, _box.HistoryPath + "-wal", _box.HistoryPath + "-shm" })
+        {
+            var security = new FileInfo(path).GetAccessControl();
+            Assert.True(security.AreAccessRulesProtected, path);
+            Assert.Equal(expected.Order(), security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>().Select(RuleSid).Order());
+        }
+    }
+}
