@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AutoProdScripts.Ai" />
     <InternalsVisibleTo Include="AutoProdScripts.Core.Tests" />
     <InternalsVisibleTo Include="AutoProdScripts.Ai.Tests" />
   </ItemGroup>

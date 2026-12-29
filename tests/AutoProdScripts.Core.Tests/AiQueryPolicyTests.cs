@@ -18,7 +18,8 @@ public sealed class AiPeopleDatabases : IAsyncLifetime
     public static readonly string Iin = MakeIin("900101300123");
     public static readonly string ZeroIin = MakeIin("010203500045");
 
-    private readonly string _suffix = Guid.NewGuid().ToString("N");
+    // Только буквы: длинный номер в имени базы проверка сообщений приняла бы за ключ.
+    private readonly string _suffix = string.Concat(Guid.NewGuid().ToByteArray().Select(b => (char)('a' + b % 26)));
 
     public string Main => "aps_ai_main_" + _suffix;
     public string Second => "aps_ai_second_" + _suffix;

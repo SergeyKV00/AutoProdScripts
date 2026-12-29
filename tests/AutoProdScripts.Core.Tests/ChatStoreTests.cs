@@ -53,7 +53,7 @@ public sealed class ChatStoreTests : IDisposable
         }, _map);
         var call = Call(chat.Id);
         Assert.Equal(call, _store.LastCallId(chat.Id));
-        _store.SaveResult(message, "c1", JsonNode.Parse($$"""{"rows":[["{{iin}}",5]]}"""), call, _map);
+        _store.SaveResult(message, 0, JsonNode.Parse($$"""{"rows":[["{{iin}}",5]]}"""), call, _map);
         _store.SetModel(chat.Id, provider, "m2");
 
         _history.Dispose();
@@ -90,7 +90,7 @@ public sealed class ChatStoreTests : IDisposable
         var chat = _store.Create(null, null, null, null);
         var other = _store.Create(null, null, null, null);
         var message = _store.Add(chat.Id, new ChatNewMessage(ChatAuthor.Assistant, "x") { Calls = [new ChatToolRequest("c", "t", null)] }, _map);
-        _store.SaveResult(message, "c", null, Call(chat.Id), _map);
+        _store.SaveResult(message, 0, null, Call(chat.Id), _map);
 
         _store.Delete(chat.Id);
 
@@ -106,7 +106,7 @@ public sealed class ChatStoreTests : IDisposable
         var old = _store.Create(null, null, null, null);
         var live = _store.Create(null, null, null, null);
         var message = _store.Add(live.Id, new ChatNewMessage(ChatAuthor.Assistant, "x") { Calls = [new ChatToolRequest("c", "t", null)] }, _map);
-        _store.SaveResult(message, "c", JsonValue.Create("ответ"), Call(live.Id), _map);
+        _store.SaveResult(message, 0, JsonValue.Create("ответ"), Call(live.Id), _map);
 
         _clock.Now = _clock.Now.AddDays(89);
         _store.Add(live.Id, new ChatNewMessage(ChatAuthor.User, "ещё"), _map);

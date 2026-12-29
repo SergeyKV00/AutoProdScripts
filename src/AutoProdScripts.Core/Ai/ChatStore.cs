@@ -135,13 +135,14 @@ public sealed class ChatStore(AiHistoryStore history, TimeProvider? time = null)
     }
 
     /// <summary>Записать ответ инструмента.</summary>
-    public void SaveResult(long messageId, string providerCall, JsonNode? result, long? aiCallId, PlaceholderMap map)
+    /// <param name="position">Номер вызова в сообщении: свои номера серверы иногда повторяют.</param>
+    public void SaveResult(long messageId, int position, JsonNode? result, long? aiCallId, PlaceholderMap map)
     {
         var text = ToText(result, map);
         history.Write(db =>
         {
-            db.Execute("UPDATE chat_results SET result = $result, call_id = $ai WHERE message_id = $id AND provider_call = $call;",
-                ("$id", messageId), ("$call", providerCall), ("$result", text), ("$ai", aiCallId));
+            db.Execute("UPDATE chat_results SET result = $result, call_id = $ai WHERE message_id = $id AND position = $position;",
+                ("$id", messageId), ("$position", position), ("$result", text), ("$ai", aiCallId));
             return 0;
         });
     }
