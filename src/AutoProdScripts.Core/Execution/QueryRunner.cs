@@ -23,6 +23,19 @@ public sealed class QueryRequest
     /// </summary>
     public bool AllowDataChanges { get; init; }
 
+    /// <summary>
+    /// Сколько знаков показывать в ячейке; остальное читается и отбрасывается. 0 — без предела.
+    /// Если задан хоть один из трёх пределов, большие значения читаются частями, а двоичные заменяются их длиной.
+    /// С <see cref="AllowDataChanges"/> пределы несовместимы: остановка чтения зафиксировала бы часть скрипта.
+    /// </summary>
+    public int MaxCellChars { get; init; }
+
+    /// <summary>Предел размера всех возвращаемых строк вместе; 0 — без предела.</summary>
+    public long MaxResultBytes { get; init; }
+
+    /// <summary>Предел прочитанного с сервера, включая отброшенное; 0 — без предела.</summary>
+    public long MaxReadBytes { get; init; }
+
     /// <summary>Временные таблицы, которые нужно создать и заполнить перед скриптом.</summary>
     public IReadOnlyList<InputTable> InputTables { get; init; } = [];
 }
@@ -42,7 +55,14 @@ public sealed record QueryResultSet(
     IReadOnlyList<object?[]> Rows,
     bool Truncated,
     IReadOnlyList<SqlColumnType?>? Types = null,
-    IReadOnlyList<string>? RowGroups = null);
+    IReadOnlyList<string>? RowGroups = null)
+{
+    /// <summary>Почему набор неполный. Без пределов чтения бывает только <see cref="ResultTruncation.Rows"/>.</summary>
+    public ResultTruncation Truncation { get; init; }
+
+    /// <summary>Ячейки (строка и столбец с 0), значение которых неполное; только с пределами чтения.</summary>
+    public IReadOnlySet<(int Row, int Column)> TruncatedCells { get; init; } = new HashSet<(int, int)>();
+}
 
 /// <summary>Что стало с изменениями скрипта.</summary>
 public enum ChangeOutcome
@@ -63,6 +83,9 @@ public sealed record QueryResult(
     TimeSpan Elapsed)
 {
     public bool Success => Error is null;
+
+    /// <summary>Номер ошибки SQL Server; null — ошибки не было или она не от сервера.</summary>
+    public int? ErrorNumber { get; init; }
 
     public ChangeOutcome Outcome { get; init; }
 
@@ -117,6 +140,10 @@ public static partial class QueryRunner
         foreach (var table in request.InputTables)
             CheckInputTable(table);
 
+        var limits = ReadLimits.From(request);
+        if (limits is not null && request.AllowDataChanges)
+            throw new InvalidOperationException("Пределы чтения несовместимы с изменением данных.");
+
         // Преобразуем значения до подключения, чтобы ошибка ввода не стоила похода на сервер.
         foreach (var value in values.Values)
             value.ToSqlParameter();
@@ -124,6 +151,7 @@ public static partial class QueryRunner
         var resultSets = new List<QueryResultSet>();
         var messages = new List<string>();
         string? error = null;
+        int? errorNumber = null;
         var watch = Stopwatch.StartNew();
 
         // Пул выключен: временные таблицы и настройки сессии не должны переживать запуск.
@@ -209,21 +237,27 @@ public static partial class QueryRunner
                 {
                     var batchWatch = Stopwatch.StartNew();
                     var before = resultSets.Count;
-                    var (truncated, count) = await RunBatchAsync(
-                        connection, transaction, batch, values, request, writes,
+                    var (stopped, count) = await RunBatchAsync(
+                        connection, transaction, batch, values, request, limits, writes,
                         probed is null ? null : new RowCounter(marker, counts), resultSets, cancellationToken);
                     if (count >= 0)
                         affected = (affected ?? 0) + count;
                     log.SystemQuery($"Пакет {++number} из {batches.Count} ({target}): наборов {resultSets.Count - before}, "
                                     + $"строк {resultSets.Skip(before).Sum(s => s.Rows.Count)}, {ActivityLog.Duration(batchWatch)}");
                     // При изменении данных скрипт выполняется до конца: иначе зафиксировалась бы его часть.
-                    if (truncated && writes)
+                    if (stopped != ResultTruncation.None && writes)
                     {
                         messages.Add($"Показаны первые {request.MaxRows} строк набора; скрипт выполнен дальше.");
                     }
-                    else if (truncated)
+                    else if (stopped != ResultTruncation.None)
                     {
-                        messages.Add($"Достигнут лимит {request.MaxRows} строк: выполнение остановлено, остальные результаты не получены.");
+                        var reason = stopped switch
+                        {
+                            ResultTruncation.Bytes => $"предел размера результата ({request.MaxResultBytes} байт)",
+                            ResultTruncation.Read => $"предел чтения с сервера ({request.MaxReadBytes} байт)",
+                            _ => $"лимит {request.MaxRows} строк"
+                        };
+                        messages.Add($"Достигнут {reason}: выполнение остановлено, остальные результаты не получены.");
                         break;
                     }
                 }
@@ -278,6 +312,7 @@ public static partial class QueryRunner
         }
         catch (SqlException ex)
         {
+            errorNumber = ex.Number;
             // Без своего таймаута «-2» означает, что не дождались самого сервера (например при подключении).
             error = ex.Number == -2 && request.CommandTimeoutSeconds > 0
                 ? $"Превышен таймаут ({request.CommandTimeoutSeconds} с)."
@@ -294,6 +329,7 @@ public static partial class QueryRunner
 
         return new QueryResult(resultSets, messages, error, watch.Elapsed)
         {
+            ErrorNumber = errorNumber,
             Database = database,
             Outcome = outcome,
             AffectedRows = writes ? affected : null,
@@ -400,13 +436,14 @@ public static partial class QueryRunner
     /// Пакет читается синхронно в потоке пула. При асинхронном чтении цикл в скрипте шлёт ответы без пауз,
     /// SqlClient не отпускает внутреннюю блокировку, и отмена зависает до таймаута, а сервер продолжает работать.
     /// </summary>
-    /// <returns>Обрезан ли набор по лимиту строк и сколько строк изменил пакет (-1 — неизвестно).</returns>
-    private static async Task<(bool Truncated, int Affected)> RunBatchAsync(
+    /// <returns>Какой предел достигнут и сколько строк изменил пакет (-1 — неизвестно).</returns>
+    private static async Task<(ResultTruncation Stopped, int Affected)> RunBatchAsync(
         SqlConnection connection,
         SqlTransaction? transaction,
         ScriptBatch batch,
         IReadOnlyDictionary<string, SqlParameterValue> values,
         QueryRequest request,
+        ReadLimits? limits,
         bool readToEnd,
         RowCounter? counter,
         List<QueryResultSet> resultSets,
@@ -428,7 +465,7 @@ public static partial class QueryRunner
         try
         {
             return await Task.Run(
-                () => ReadBatch(command, request.MaxRows, readToEnd, counter, resultSets, cancellationToken),
+                () => ReadBatch(command, request.MaxRows, limits, readToEnd, counter, resultSets, cancellationToken),
                 CancellationToken.None);
         }
         finally
@@ -473,9 +510,10 @@ public static partial class QueryRunner
         }
     }
 
-    private static (bool Truncated, int Affected) ReadBatch(
+    private static (ResultTruncation Stopped, int Affected) ReadBatch(
         SqlCommand command,
         int maxRows,
+        ReadLimits? limits,
         bool readToEnd,
         RowCounter? counter,
         List<QueryResultSet> resultSets,
@@ -491,8 +529,8 @@ public static partial class QueryRunner
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        using var reader = command.ExecuteReader();
-        var anyTruncated = false;
+        using var reader = command.ExecuteReader(limits is null ? CommandBehavior.Default : CommandBehavior.SequentialAccess);
+        var stopped = ResultTruncation.None;
         do
         {
             // Прерванный сервером пакет может закончиться и без исключения.
@@ -503,37 +541,53 @@ public static partial class QueryRunner
             var columns = Enumerable.Range(0, reader.FieldCount)
                 .Select(i => string.IsNullOrEmpty(reader.GetName(i)) ? $"(столбец {i + 1})" : reader.GetName(i))
                 .ToList();
-            var types = reader.GetColumnSchema().Select(SqlColumnType.From).ToList();
+            var schema = reader.GetColumnSchema();
+            var types = schema.Select(SqlColumnType.From).ToList();
+            var limited = limits is null ? null : new LimitedRowReader(reader, schema, limits, StopIfCancelled);
             var rows = new List<object?[]>();
-            var truncated = false;
+            var reached = ResultTruncation.None;
 
             while (reader.Read())
             {
                 StopIfCancelled();
                 if (rows.Count >= maxRows)
                 {
-                    truncated = true;
+                    reached = ResultTruncation.Rows;
                     if (!readToEnd)
                         break;
                     // Дочитываем и отбрасываем: ошибки сервера могут прийти после строк.
                     continue;
                 }
 
-                rows.Add(ReadRow(reader));
+                try
+                {
+                    rows.Add(limited is null ? ReadRow(reader) : limited.ReadRow(rows.Count));
+                }
+                catch (LimitReachedException ex)
+                {
+                    reached = ex.Reason;
+                    break;
+                }
             }
 
-            resultSets.Add(new QueryResultSet(columns, rows, truncated, types));
-            anyTruncated |= truncated;
-            if (truncated && !readToEnd)
+            var cells = limited?.TruncatedCells ?? new HashSet<(int, int)>();
+            var truncation = cells.Count > 0 ? reached | ResultTruncation.Cell : reached;
+            resultSets.Add(new QueryResultSet(columns, rows, truncation != ResultTruncation.None, types)
+            {
+                Truncation = truncation,
+                TruncatedCells = cells
+            });
+            stopped |= reached;
+            if (reached != ResultTruncation.None && !readToEnd)
             {
                 // Без отмены закрытие reader дочитало бы всю выборку с сервера.
                 command.Cancel();
-                return (true, -1);
+                return (reached, -1);
             }
         } while (reader.NextResult());
 
         StopIfCancelled();
-        return (anyTruncated, reader.RecordsAffected);
+        return (stopped, reader.RecordsAffected);
     }
 
     private static object?[] ReadRow(SqlDataReader reader)
