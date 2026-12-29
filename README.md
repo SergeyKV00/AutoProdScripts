@@ -1,6 +1,6 @@
 # AutoProdScripts
 
-Windows-приложение (WPF, .NET 8) для ежедневной работы с репозиторием продакшн-SQL-скриптов: ветка → SQL → commit/push → Create PR в Azure DevOps.
+Windows-приложение (WPF, .NET 10) для ежедневной работы с репозиторием продакшн-SQL-скриптов: ветка → SQL → commit/push → Create PR в Azure DevOps.
 
 Интерфейс: **только русский**.
 
@@ -9,7 +9,7 @@ Windows-приложение (WPF, .NET 8) для ежедневной рабо�
 ## Требования
 
 - Windows 10/11
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (для сборки)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (для сборки)
 - [Git for Windows](https://git-scm.com/download/win) в `PATH`
 - PAT Azure DevOps с правами на Code (Read & Write) / Pull Requests
 
@@ -23,7 +23,7 @@ dotnet build AutoProdScripts.sln -c Debug
 dotnet run --project src\AutoProdScripts\AutoProdScripts.csproj
 ```
 
-Либо откройте `AutoProdScripts.sln` в Visual Studio 2022.
+Либо откройте `AutoProdScripts.sln` в Visual Studio 2026.
 
 ## Portable-публикация (копируемая папка)
 

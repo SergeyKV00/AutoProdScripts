@@ -10,7 +10,7 @@ Repo: https://github.com/SergeyKV00/AutoProdScripts
 
 ## Stack
 
-- **WPF + .NET 8**
+- **WPF + .NET 10**
 - **AvalonEdit** (SQL editor)
 - **Git for Windows** — вызов CLI `git` (не LibGit2Sharp-only)
 - **Azure DevOps REST** + PAT (MVP)
