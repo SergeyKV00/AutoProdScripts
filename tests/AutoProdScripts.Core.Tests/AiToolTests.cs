@@ -370,13 +370,19 @@ public sealed class AiToolTests : IClassFixture<AiDatabase>, IDisposable
         Assert.DoesNotContain("srv", result.Error);
     }
 
+    private sealed class NoQueries : IAiQueryService
+    {
+        public Task<AiToolResult<AiQueryResult>> ExecuteAsync(AiCallContext context, AiQueryCall call, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
     [Fact]
-    public async Task CatalogHasSixToolsWithoutContext()
+    public async Task CatalogHasSevenToolsWithoutContext()
     {
         AllowLocal();
-        var tools = AiToolCatalog.Create(_service, _context);
+        var tools = AiToolCatalog.Create(_service, new NoQueries(), _context);
 
-        Assert.Equal(["list_connections", "list_databases", "search_objects", "describe_table", "get_relationships", "get_definition"],
+        Assert.Equal(["list_connections", "list_databases", "search_objects", "describe_table", "get_relationships", "get_definition", "db_execute_readonly"],
             tools.Select(t => t.Name));
         Dictionary<string, string[]> expected = new()
         {
@@ -385,7 +391,9 @@ public sealed class AiToolTests : IClassFixture<AiDatabase>, IDisposable
             ["search_objects"] = ["connection", "database", "namePart", "type", "limit"],
             ["describe_table"] = ["connection", "database", "schema", "name"],
             ["get_relationships"] = ["connection", "database", "table"],
-            ["get_definition"] = ["connection", "database", "schema", "name"]
+            ["get_definition"] = ["connection", "database", "schema", "name"],
+            ["db_execute_readonly"] =
+                ["connection", "database", "sql", "parameters", "maxRows", "maxCellChars", "maxResponseBytes", "timeoutSeconds"]
         };
         Assert.All(tools, t => Assert.Equal(expected[t.Name],
             t.JsonSchema.TryGetProperty("properties", out var p) ? p.EnumerateObject().Select(x => x.Name) : []));
