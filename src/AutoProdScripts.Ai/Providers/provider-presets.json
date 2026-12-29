@@ -1,0 +1,8 @@
+[
+  { "id": "openai", "name": "OpenAI", "kind": "openai-compatible", "api": "Responses", "address": "https://api.openai.com/v1", "needsKey": true, "documentedTools": true },
+  { "id": "groq", "name": "Groq", "kind": "openai-compatible", "api": "ChatCompletions", "address": "https://api.groq.com/openai/v1", "needsKey": true, "documentedTools": true },
+  { "id": "openrouter", "name": "OpenRouter", "kind": "openai-compatible", "api": "ChatCompletions", "address": "https://openrouter.ai/api/v1", "needsKey": true, "documentedTools": true,
+    "parameters": { "provider": { "require_parameters": true, "data_collection": "deny" } } },
+  { "id": "ollama", "name": "Ollama", "kind": "openai-compatible", "api": "ChatCompletions", "address": "http://localhost:11434/v1", "needsKey": false, "documentedTools": true },
+  { "id": "custom", "name": "Пользовательский", "kind": "openai-compatible", "api": "ChatCompletions", "address": "", "needsKey": false, "documentedTools": false }
+]

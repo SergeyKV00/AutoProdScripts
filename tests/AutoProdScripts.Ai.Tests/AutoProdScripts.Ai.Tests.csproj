@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- Иначе приложение WPF собиралось бы дважды одновременно: через тесты Core и отсюда. -->
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AutoProdScripts.Ai\AutoProdScripts.Ai.csproj" />
+    <ProjectReference Include="..\..\src\AutoProdScripts.Core\AutoProdScripts.Core.csproj" />
+    <!-- Общие выдуманные базы и песочница. -->
+    <ProjectReference Include="..\AutoProdScripts.Core.Tests\AutoProdScripts.Core.Tests.csproj" />
+  </ItemGroup>
+
+</Project>

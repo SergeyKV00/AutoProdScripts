@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AutoProdScripts.Core\AutoProdScripts.Core.csproj" />
+    <ProjectReference Include="..\AutoProdScripts.Ai\AutoProdScripts.Ai.csproj" />
   </ItemGroup>
 
 </Project>

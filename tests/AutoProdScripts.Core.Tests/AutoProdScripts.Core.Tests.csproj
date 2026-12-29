@@ -28,4 +28,8 @@
     <ProjectReference Include="..\..\src\AutoProdScripts\AutoProdScripts.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="AutoProdScripts.Ai.Tests" />
+  </ItemGroup>
+
 </Project>
