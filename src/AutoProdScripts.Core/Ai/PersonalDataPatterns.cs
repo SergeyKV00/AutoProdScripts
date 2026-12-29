@@ -16,6 +16,17 @@ internal static partial class PersonalDataPatterns
     [GeneratedRegex(@"(?<!\p{L})\p{Lu}[\p{L}\-]+\s+\p{Lu}[\p{L}\-]+\s+(\p{Lu}\p{L}*(вич|вна|ич|чна|ұлы|қызы|улы|кызы|уулу|vich|vna|uly|kyzy)|\p{Lu}[\p{L}\-]+\s+(ұлы|қызы|улы|кызы|оглы|оғлы|uly|kyzy))(?!\p{L})")]
     private static partial Regex FullName();
 
+    public static IEnumerable<Match> FullNames(string text) => FullName().Matches(text);
+
+    /// <summary>Личное или чувствительное ли имя колонки или переменной; значения и таблица не известны.</summary>
+    public static PersonalKind? ProtectedName(string name)
+    {
+        var words = Split(name);
+        if (ColumnNameDictionary.Personal.FirstOrDefault(e => Contains(words, e.Phrases)) is { } personal)
+            return personal.Kind;
+        return ColumnNameDictionary.Sensitive.Any(e => Contains(words, e.Phrases)) ? PersonalKind.None : null;
+    }
+
     public static IReadOnlyList<string> Split(string name) =>
         Words().Matches(name).Select(m => m.Value.ToLowerInvariant().Replace('ё', 'е')).ToList();
 

@@ -3,7 +3,6 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AutoProdScripts.Core.Execution;
-using Microsoft.SqlServer.TransactSql.ScriptDom;
 
 namespace AutoProdScripts.Core.Ai;
 
@@ -24,11 +23,6 @@ public interface IAiQueryService
 public sealed partial class AiQueryService : IAiQueryService, IDisposable
 {
     public const string Tool = "db_execute_readonly";
-
-    private const int MaxSqlChars = 64 * 1024;
-
-    private const int MaxTokens = 3_000;
-    private const int MaxNesting = 100;
 
     private static readonly TimeSpan ConfirmTime = TimeSpan.FromMinutes(2);
 
@@ -90,7 +84,7 @@ public sealed partial class AiQueryService : IAiQueryService, IDisposable
     {
         var watch = Stopwatch.StartNew();
         var access = _access.Load();
-        var tooComplex = IsTooComplex(call.Sql);
+        var tooComplex = SqlComplexity.IsTooComplex(call.Sql);
         AiCharge charge;
         long record;
         try
@@ -360,34 +354,4 @@ public sealed partial class AiQueryService : IAiQueryService, IDisposable
     }
 
     private static string NameOf(ColumnOrigin column) => $"{column.Database}.{column.Schema}.{column.Table}.{column.Column}";
-
-    /// <summary>
-    /// Разбор рекурсивный: тысячи вложенных скобок или сложений переполнили бы стек и закрыли приложение.
-    /// Поэтому до разбора считаются лексемы и глубина — самим лексером, он рекурсии не использует.
-    /// </summary>
-    private static bool IsTooComplex(string sql)
-    {
-        if (sql.Length > MaxSqlChars)
-            return true;
-        int depth = 0, count = 0;
-        foreach (var token in new TSql170Parser(initialQuotedIdentifiers: true).GetTokenStream(new StringReader(sql), out _))
-        {
-            switch (token.TokenType)
-            {
-                case TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment or TSqlTokenType.MultilineComment:
-                    continue;
-                case TSqlTokenType.LeftParenthesis or TSqlTokenType.Case:
-                    depth++;
-                    break;
-                case TSqlTokenType.RightParenthesis or TSqlTokenType.End:
-                    depth--;
-                    break;
-            }
-
-            if (++count > MaxTokens || depth > MaxNesting)
-                return true;
-        }
-
-        return false;
-    }
 }

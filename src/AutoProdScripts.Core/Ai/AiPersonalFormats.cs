@@ -54,9 +54,17 @@ public static partial class AiPersonalFormats
 
     internal static bool HasSecret(string text) => SecretPattern().IsMatch(text);
 
+    internal static string ReplaceSecrets(string text, string mask) => SecretPattern().Replace(text, mask);
+
     internal static bool HasPhone(string text) => PhonePattern().IsMatch(text);
 
     /// <summary>Номера из 12–19 цифр без пробелов и дефисов: ИИН или карта — решает контрольный разряд.</summary>
     internal static IEnumerable<string> LongNumbers(string text) =>
         LongNumberPattern().Matches(text).Select(m => string.Concat(m.Value.Where(char.IsAsciiDigit)));
+
+    internal static IEnumerable<Match> Emails(string text) => EmailPattern().Matches(text);
+
+    internal static IEnumerable<Match> Phones(string text) => PhonePattern().Matches(text);
+
+    internal static IEnumerable<Match> LongNumberMatches(string text) => LongNumberPattern().Matches(text);
 }
