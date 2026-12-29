@@ -27,17 +27,17 @@ public static partial class MessagePrivacyFilter
     private const string Date = @"(\d{1,2}[./\-]\d{1,2}[./\-]\d{2,4}|\d{4}[./\-]\d{1,2}[./\-]\d{1,2}|\d{1,2}\s+\p{L}{3,9}\s+\d{4})";
 
     // «Пароль: значение»; параметр @p, метка и пустое значение — не пароль.
-    [GeneratedRegex(PasswordWord + @"\s*(:|-|это|is)\s*(?!@|\{\{|<|\[)[""'«]?[^\s""'»]{4,}", Options)]
+    [GeneratedRegex(PasswordWord + @"\s*(:|-|это|is)\s*(?!@|\{\{|<|\[)[""'«]?[^\s""'»]{4,200}", Options)]
     private static partial Regex PasswordInText();
 
     // Password = 'значение' или Password=qwerty1; сравнение с другой колонкой пропускается.
-    [GeneratedRegex(PasswordWord + @"\]?\s*=\s*(N?'(?!\{\{)[^']+'|""[^""]+""|(?=[^\s;,)]*[\d!#$%^&*])(?![@\[{])[^\s;,)]{4,}|[^\s;'""@\[{(]{3,}(?=\s*;))", Options)]
+    [GeneratedRegex(PasswordWord + @"\]?\s*=\s*(N?'(?!\{\{)[^']{1,200}'|""[^""]{1,200}""|(?=[^\s;,)]{0,200}[\d!#$%^&*])(?![@\[{])[^\s;,)]{4,200}|[^\s;'""@\[{(]{3,200}(?=\s{0,5};))", Options)]
     private static partial Regex PasswordAssigned();
 
-    [GeneratedRegex(@"(?<!\w)(server|data\s+source|address|addr|network\s+address|host)\s*=[^;\r\n]+;[^\r\n]*(database|initial\s+catalog|user\s*id|uid|username|integrated\s+security|trusted_connection|password|pwd)\s*=", Options)]
+    [GeneratedRegex(@"(?<!\w)(server|data\s+source|address|addr|network\s+address|host)\s{0,5}=[^;\r\n]{1,200};[^\r\n]{0,300}?(database|initial\s+catalog|user\s*id|uid|username|integrated\s+security|trusted_connection|password|pwd)\s*=", Options)]
     private static partial Regex ConnectionString();
 
-    [GeneratedRegex(@"\w+://[^\s/:@]+:[^\s/@]+@", Options)]
+    [GeneratedRegex(@"(?<!\w)\w{1,20}://[^\s/:@]{1,100}:[^\s/@]{1,200}@", Options)]
     private static partial Regex UrlPassword();
 
     [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
@@ -61,7 +61,7 @@ public static partial class MessagePrivacyFilter
     private static partial Regex SpacedIin();
 
     // Фрагмент SQL внутри обычного текста: Iin = '…', LastName LIKE N'…'.
-    [GeneratedRegex(@"(?<name>[\p{L}_@#][\p{L}\p{N}_]*)\]?\s*(=|<>|!=|>=?|<=?|\blike\b|\bin\s*\()\s*(?<value>N?'(?:[^']|'')*'|\d+)", Options)]
+    [GeneratedRegex(@"(?<![\p{L}\p{N}_])(?<name>[\p{L}_@#][\p{L}\p{N}_]{0,127})\]?\s*(=|<>|!=|>=?|<=?|\blike\b|\bin\s*\()\s*(?<value>N?'(?:[^']|'')*'|\d+)", Options)]
     private static partial Regex Comparison();
 
     [GeneratedRegex(@"```(?:sql|tsql|t-sql)?[ \t]*\r?\n(?<sql>.*?)```", RegexOptions.Singleline | Options)]
@@ -70,12 +70,22 @@ public static partial class MessagePrivacyFilter
     /// <summary>Сообщение пользователя: обычный текст, в котором может быть SQL.</summary>
     public static FilteredMessage Filter(string text, PlaceholderMap map)
     {
-        if (HasSecret(text))
-            return new FilteredMessage(null, [], SecretBlocked);
+        map.Reserve(text);
+        return Check(text, map);
+    }
+
+    private static FilteredMessage Check(string text, PlaceholderMap map) =>
+        HasSecret(text) ? new FilteredMessage(null, [], SecretBlocked) : Replace(text, map);
+
+    /// <summary>Замены в тексте, где секретов уже нет.</summary>
+    private static FilteredMessage Replace(string text, PlaceholderMap map)
+    {
         var found = Find(text, map);
         foreach (Match block in SqlBlock().Matches(text))
         {
             var sql = block.Groups["sql"];
+            if (string.IsNullOrWhiteSpace(sql.Value))
+                continue;
             found.AddRange(FindInSql(sql.Value).Select(f => f with { Start = f.Start + sql.Index }));
         }
 
@@ -87,6 +97,7 @@ public static partial class MessagePrivacyFilter
     {
         if (HasSecret(sql))
             return new FilteredMessage(null, [], SecretBlocked);
+        map.Reserve(sql);
         return Apply(sql, [.. Find(sql, map), .. FindInSql(sql)], map);
     }
 
@@ -103,7 +114,8 @@ public static partial class MessagePrivacyFilter
                 return Hidden;
         }
 
-        return Filter(text, map).Text ?? Hidden;
+        map.Reserve(text);
+        return Replace(text, map).Text!;
     }
 
     /// <summary>Ответ инструмента или аргументы вызова: проверяется каждое значение, числа и строки остаются на местах.</summary>
@@ -129,8 +141,8 @@ public static partial class MessagePrivacyFilter
         }
     }
 
-    /// <summary>Можно ли отправить текст как есть. Последняя проверка перед сетью.</summary>
-    internal static bool IsClean(string text, PlaceholderMap map) => Filter(text, map) is { Text: not null, Replacements.Count: 0 };
+    /// <summary>Можно ли отправить текст как есть. Последняя проверка перед сетью; номера меток из примеров в правилах не занимает.</summary>
+    internal static bool IsClean(string text, PlaceholderMap map) => Check(text, map) is { Text: not null, Replacements.Count: 0 };
 
     public static bool HasSecret(string text) =>
         AiPersonalFormats.HasSecret(text) || PasswordInText().IsMatch(text) || PasswordAssigned().IsMatch(text)
@@ -189,8 +201,10 @@ public static partial class MessagePrivacyFilter
 
     private static FilteredMessage Apply(string text, List<Found> found, PlaceholderMap map)
     {
-        map.Reserve(text);
-        var labels = PlaceholderMap.Label().Matches(text).Select(m => (m.Index, End: m.Index + m.Length)).ToList();
+        // Занятые места: метки, а затем уже выбранные совпадения.
+        var taken = new bool[text.Length];
+        foreach (Match label in PlaceholderMap.Label().Matches(text))
+            Array.Fill(taken, true, label.Index, label.Length);
         var known = map.Known().ToDictionary(k => k.Value, k => k.Label, StringComparer.OrdinalIgnoreCase);
         var result = new StringBuilder();
         var replacements = new List<MessageReplacement>();
@@ -199,9 +213,11 @@ public static partial class MessagePrivacyFilter
         var chosen = new List<Found>();
         foreach (var item in found.OrderByDescending(f => PlaceholderMap.IsMandatory(f.Kind)).ThenByDescending(f => f.Length).ThenBy(f => f.Kind))
         {
-            if (item.Length > 0 && !chosen.Any(c => item.Start < c.End && c.Start < item.End) && !labels.Any(l => item.Start < l.End && l.Index < item.End)
-                && (PlaceholderMap.IsMandatory(item.Kind) || !map.IsAllowed(text.Substring(item.Start, item.Length))))
-                chosen.Add(item);
+            if (item.Length == 0 || taken.AsSpan(item.Start, item.Length).Contains(true)
+                || !PlaceholderMap.IsMandatory(item.Kind) && map.IsAllowed(text.Substring(item.Start, item.Length)))
+                continue;
+            chosen.Add(item);
+            Array.Fill(taken, true, item.Start, item.Length);
         }
 
         foreach (var item in chosen.OrderBy(c => c.Start))

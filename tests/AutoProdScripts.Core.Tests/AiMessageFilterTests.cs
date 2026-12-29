@@ -140,6 +140,32 @@ public sealed class AiMessageFilterTests
         Assert.DoesNotContain("Ли", Sql(sql));
     }
 
+    /// <summary>Ответ инструмента бывает до 256 КБ одной строкой: проверка не должна зависать.</summary>
+    [Theory]
+    [InlineData("server=a;")]
+    [InlineData("server=")]
+    [InlineData("Пациент ")]
+    [InlineData("Иванов ")]
+    [InlineData("Аб")]
+    [InlineData("документ ")]
+    [InlineData("пароль ")]
+    [InlineData("1 ")]
+    [InlineData("12-")]
+    [InlineData("a.b")]
+    [InlineData("x://")]
+    [InlineData("дата рождения ")]
+    [InlineData("LastName = '")]
+    [InlineData("```sql\n")]
+    [InlineData("1234567890 ")]
+    public void LongTextIsCheckedQuickly(string part)
+    {
+        var text = string.Concat(Enumerable.Repeat(part, 200_000 / part.Length));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        MessagePrivacyFilter.Clean(text, new PlaceholderMap());
+        // Запас — на занятый компьютер: без ограничений в шаблонах это были бы минуты.
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"{part}: {watch.Elapsed}");
+    }
+
     [Fact]
     public void ToolAnswerKeepsShape()
     {

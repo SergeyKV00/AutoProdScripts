@@ -12,7 +12,8 @@ public static partial class AiPersonalFormats
 
     private const RegexOptions Options = RegexOptions.IgnorePatternWhitespace | RegexOptions.CultureInvariant;
 
-    private const string Email = """[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}\-]+(\.[\p{L}\p{N}\-]+)+""";
+    // Длина ограничена: иначе проверка длинного текста без пробелов занимала бы минуты.
+    private const string Email = """[\p{L}\p{N}._%+\-]{1,64}@[\p{L}\p{N}\-]{1,63}(\.[\p{L}\p{N}\-]{1,63}){1,8}""";
 
     private const string Secret = """
         eyJ[A-Za-z0-9_\-]{8,}(\.[A-Za-z0-9_\-]+)*
