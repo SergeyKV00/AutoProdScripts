@@ -535,4 +535,35 @@ public sealed class ChatTests : IAsyncDisposable
         Assert.Equal((ChatOutcome.Done, "Есть Город"), (finished.Reason, finished.Text));
         Assert.Empty(_server.Requests);
     }
+
+    [Fact]
+    public async Task PreviewIsExactlyWhatIsSent()
+    {
+        var map = new PlaceholderMap();
+        var draft = new ChatDraft($"ИИН {AiPeopleDatabases.Iin}, пациент {AiPeopleDatabases.FullName}", $"SELECT 1 WHERE Iin = '{AiPeopleDatabases.Iin}'");
+        var preview = ChatOrchestrator.Preview(draft, map);
+        Assert.Contains(preview.Replacements, r => r.Original == AiPeopleDatabases.Iin && !r.CanRestore);
+        Assert.Contains(preview.Replacements, r => r.Original == AiPeopleDatabases.FullName && r.CanRestore);
+
+        var session = _chat.Create(_profile.Id, null, null, map);
+        var (_, events) = await SendAsync(session, draft.Text, sql: draft.Sql);
+
+        Assert.Equal(preview.Text, Assert.Single(events.OfType<ChatSent>()).Text);
+        NoLeaks(preview.Text!);
+        Assert.Null(ChatOrchestrator.Preview(new ChatDraft("Password=Vydumannyi1!;Server=x"), map).Text);
+    }
+
+    [Fact]
+    public async Task EventsCarryWhatModelGot()
+    {
+        Reply(null, Query("SELECT FullName, City FROM dbo.Patient WHERE Iin = @Iin", AiPeopleDatabases.Iin));
+        Reply("Готово");
+        var (_, events) = await SendAsync(Dialog(), "Привет");
+
+        var started = Assert.Single(events.OfType<ChatToolStarted>());
+        var finished = Assert.Single(events.OfType<ChatToolFinished>());
+        Assert.Contains("FullName", started.Arguments);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(Assert.Single(ToolAnswers(_server.Requests[^1]))), JsonNode.Parse(finished.Result!)));
+        NoLeaks(started.Arguments, finished.Result!);
+    }
 }

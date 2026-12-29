@@ -198,4 +198,18 @@ public sealed class AiPseudonymTests : IDisposable
 
         Assert.StartsWith("PHONE_", Assert.Single(results.Distinct()));
     }
+
+    [Fact]
+    public void ResetGivesOtherKey()
+    {
+        Guid old;
+        using (var key = Store().Open())
+            old = key.Id;
+        Store().Reset();
+        using var next = Store().Open();
+        Assert.NotEqual(old, next.Id);
+        Assert.Equal(next.Id.ToString("N"), _box.History.PseudonymKeyId());
+        using var again = Store().Open();
+        Assert.Equal(next.Id, again.Id);
+    }
 }

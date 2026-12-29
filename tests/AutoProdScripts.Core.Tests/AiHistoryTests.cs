@@ -166,4 +166,73 @@ public sealed class AiHistoryTests : IDisposable
                 .Cast<FileSystemAccessRule>().Select(RuleSid).Order());
         }
     }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public void ShorterKeepingDeletesOldAtOnceAndIsRemembered()
+    {
+        var clock = new Clock();
+        var path = Path.Combine(_box.Directory, "keep.db");
+        using (var history = new AiHistoryStore(path, clock))
+        {
+            Assert.Equal(AiHistoryStore.DefaultKeepDays, history.KeepDays);
+            history.Begin(_chat, new AiCallStart("search_objects", 1));
+            var chats = new ChatStore(history, clock);
+            chats.Create(null, null, null, null);
+            clock.Now += TimeSpan.FromDays(10);
+            history.Begin(_chat, new AiCallStart("list_databases", 1));
+
+            history.KeepDays = 30;
+            Assert.Equal(2, history.Calls(_chat.SessionId).Count);
+            history.KeepDays = 5;
+            Assert.Equal("list_databases", Assert.Single(history.Calls(_chat.SessionId)).Tool);
+            Assert.Empty(chats.GetAll());
+            Assert.Throws<ArgumentOutOfRangeException>(() => history.KeepDays = 0);
+            Assert.Throws<ArgumentOutOfRangeException>(() => history.KeepDays = AiHistoryStore.MaxKeepDays + 1);
+        }
+
+        using var again = new AiHistoryStore(path, clock);
+        Assert.Equal(5, again.KeepDays);
+    }
+
+    [Fact]
+    public void RecentCallsAreFilteredAndDeletedBySession()
+    {
+        var mcp = new AiCallContext(AiCallSource.Mcp, Guid.NewGuid());
+        var connection = Guid.NewGuid();
+        var first = _box.History.Begin(_chat, new AiCallStart("db_execute_readonly", 1, connection, "Sales", null, "SELECT Total FROM dbo.Orders"));
+        _box.History.Complete(first, new AiCallEnd(AiCallStatus.Ok, 1, false, 1, null));
+        _box.History.Begin(mcp, new AiCallStart("search_objects", 1, connection, "Stock", "price"));
+
+        string[] Tools(AiHistoryFilter filter) => _box.History.Recent(filter).Select(c => c.Tool).ToArray();
+        Assert.Equal(["search_objects", "db_execute_readonly"], Tools(new AiHistoryFilter()));
+        Assert.Equal(["search_objects"], Tools(new AiHistoryFilter(Source: AiCallSource.Mcp)));
+        Assert.Equal(["db_execute_readonly"], Tools(new AiHistoryFilter(Status: AiCallStatus.Ok)));
+        Assert.Equal(["db_execute_readonly"], Tools(new AiHistoryFilter(Text: "orders")));
+        Assert.Equal(["search_objects"], Tools(new AiHistoryFilter(Text: "stock")));
+        // «%» ищется как знак, а не как «что угодно».
+        Assert.Empty(Tools(new AiHistoryFilter(Text: "Sal%es")));
+        Assert.Empty(Tools(new AiHistoryFilter(ConnectionId: Guid.NewGuid())));
+        Assert.Single(_box.History.Recent(new AiHistoryFilter(), limit: 1));
+
+        _box.History.DeleteCalls(mcp.SessionId);
+        Assert.Equal(_chat.SessionId, Assert.Single(_box.History.Recent(new AiHistoryFilter())).SessionId);
+    }
+
+    [Fact]
+    public void RemainingQueriesAreCounted()
+    {
+        var usage = new AiRateLimitStore(_box.History);
+        var limits = new AiLimits { MaxSqlQueriesPerSession = 2 };
+        Assert.Equal(2, usage.RemainingQueries(_chat, limits));
+        Assert.Null(usage.ChargeQuery(_chat, Guid.NewGuid(), limits).Limit);
+        Assert.Equal(1, usage.RemainingQueries(_chat, limits));
+        // Предел уменьшили ниже уже израсходованного.
+        Assert.Equal(0, usage.RemainingQueries(_chat, new AiLimits { MaxSqlQueriesPerSession = 1 }));
+    }
 }

@@ -296,6 +296,7 @@ public sealed class AssistantSettingsTests(AiPeopleDatabases db)
 
         var privacy = new AiPrivacyEditor { Ask = _ => agree };
         privacy.Load(box.Services, historyExists: true);
+        var shown = await Ui.Show(privacy, 800, 600);
         Assert.Equal("90", Part<TextBox>(privacy, "DaysBox").Text);
         privacy.SaveDays("9000");
         Assert.Equal(90, box.Services.History.KeepDays);
@@ -311,6 +312,24 @@ public sealed class AssistantSettingsTests(AiPeopleDatabases db)
         privacy.ResetKey();
         Assert.Contains("сменён", Status(privacy));
         Assert.False(File.Exists(key) && File.ReadAllBytes(key).SequenceEqual(before));
+        shown.Close();
+    });
+
+    [Fact]
+    public Task OpeningSettingsDoesNotTouchHistory() => Ui.Run(async () =>
+    {
+        await using var box = new ChatBox();
+        var path = Path.Combine(box.Folder, "ai-history.db");
+        File.WriteAllText(path, "прежний файл");
+        var privacy = new AiPrivacyEditor { Visibility = Visibility.Collapsed };
+        privacy.Load(box.Services, historyExists: true);
+        var window = await Ui.Show(privacy, 800, 600);
+        Assert.Equal("прежний файл", File.ReadAllText(path));
+
+        privacy.Visibility = Visibility.Visible;
+        await Ui.Idle();
+        Assert.NotEmpty(Status(privacy));
+        window.Close();
     });
 
     [Fact]
