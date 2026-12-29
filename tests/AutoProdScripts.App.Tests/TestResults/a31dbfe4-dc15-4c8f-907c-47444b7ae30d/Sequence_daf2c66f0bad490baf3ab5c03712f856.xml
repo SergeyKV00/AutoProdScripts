@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<TestSequence>
+  <Test Name="AutoProdScripts.AppTests.MarkdownTests.StrangeMarkdownIsShown" DisplayName="AutoProdScripts.AppTests.MarkdownTests.StrangeMarkdownIsShown(text: &quot;&quot;)" Source="E:\Projects\autoScript\tests\AutoProdScripts.App.Tests\bin\Debug\net10.0-windows\AutoProdScripts.App.Tests.dll" Completed="False" />
+</TestSequence>
