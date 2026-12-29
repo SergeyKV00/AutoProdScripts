@@ -83,6 +83,27 @@ public sealed class AiHistoryTests : IDisposable
     }
 
     [Fact]
+    public void FirstSchemaIsUpgradedWithoutLosingCalls()
+    {
+        _box.History.Begin(_chat, new AiCallStart("t", 1));
+        _box.History.Dispose();
+        // Файл в том виде, в каком его оставила первая версия схемы.
+        Raw("DROP TABLE learned_columns; DROP TABLE settings; PRAGMA user_version = 1;");
+
+        using var history = new AiHistoryStore(_box.HistoryPath);
+        var connection = Guid.NewGuid();
+        var column = new LearnedColumn(new ColumnOrigin("db", "dbo", "T", "C"), AiColumnCategory.Personal, PersonalKind.Iin, "value:iin");
+        history.Learn(connection, column);
+        history.Learn(connection, column);
+
+        Assert.Single(history.Calls(_chat.SessionId));
+        Assert.Equal(column, Assert.Single(history.LearnedColumns(connection)));
+        history.ClearCalls();
+        Assert.Empty(history.Calls(_chat.SessionId));
+        Assert.Single(history.LearnedColumns(connection));
+    }
+
+    [Fact]
     public void FailedOpenIsRetried()
     {
         Raw("PRAGMA user_version = 99;");

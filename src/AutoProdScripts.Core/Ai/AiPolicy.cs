@@ -33,6 +33,27 @@ public sealed class AiConnectionRule
 
     /// <summary>Разрешено читать очищенный текст процедур, функций, представлений и таблиц.</summary>
     public bool AllowObjectDefinitions { get; set; }
+
+    /// <summary>Колонки, которые пользователь разрешил передавать как есть. Действуют только на прямой вывод.</summary>
+    public List<AiColumnRule> Exceptions { get; set; } = new();
+
+    /// <summary>Колонки, которые всегда маскируются; сильнее исключения.</summary>
+    public List<AiColumnRule> ForcedMasks { get; set; } = new();
+}
+
+/// <summary>Решение пользователя о колонке настоящей таблицы.</summary>
+public sealed class AiColumnRule
+{
+    public string Database { get; set; } = string.Empty;
+    public string Schema { get; set; } = string.Empty;
+    public string Table { get; set; } = string.Empty;
+    public string Column { get; set; } = string.Empty;
+    public DateTimeOffset Date { get; set; }
+
+    internal ColumnOrigin Origin => new(Database, Schema, Table, Column);
+
+    internal bool IsValid =>
+        !new[] { Database, Schema, Table, Column }.Any(string.IsNullOrWhiteSpace);
 }
 
 /// <summary>Отпечаток адреса сервера: после смены адреса прежнее разрешение не действует.</summary>
@@ -109,8 +130,9 @@ public sealed class AiPolicyStore
         policy.Format == AiPolicy.CurrentFormat
         && policy.Version >= 0
         && policy.Connections is not null
-        && policy.Connections.All(c => c is { ServerFingerprint.Length: > 0, Databases: not null }
+        && policy.Connections.All(c => c is { ServerFingerprint.Length: > 0, Databases: not null, Exceptions: not null, ForcedMasks: not null }
                                        && c.ConnectionId != Guid.Empty
-                                       && c.Databases.All(d => !string.IsNullOrWhiteSpace(d)))
+                                       && c.Databases.All(d => !string.IsNullOrWhiteSpace(d))
+                                       && c.Exceptions.Concat(c.ForcedMasks).All(r => r is { IsValid: true }))
         && policy.Connections.Select(c => c.ConnectionId).Distinct().Count() == policy.Connections.Count;
 }

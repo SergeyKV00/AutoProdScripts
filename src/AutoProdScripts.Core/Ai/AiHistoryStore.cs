@@ -1,6 +1,3 @@
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Microsoft.Data.Sqlite;
 
 namespace AutoProdScripts.Core.Ai;
@@ -40,13 +37,16 @@ public sealed record AiCallRecord(
     int? ErrorNumber,
     long PolicyVersion);
 
+/// <summary>Колонка, в значениях которой нашлись личные данные.</summary>
+public sealed record LearnedColumn(ColumnOrigin Origin, AiColumnCategory Category, PersonalKind Kind, string Rule);
+
 /// <summary>
 /// История вызовов в SQLite. Результаты, значения, адреса, логины и пароли сюда не передаются.
 /// Соединение одно и держится открытым: пока оно есть, файлы -wal и -shm не пересоздаются и сохраняют свои права.
 /// </summary>
 public sealed class AiHistoryStore : IDisposable
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
 
     // Обновление до версии i+1 — элемент i. Уже выпущенные элементы не менять, только дописывать новые.
     private static readonly string[] Migrations =
@@ -75,6 +75,24 @@ public sealed class AiHistoryStore : IDisposable
             error_number INTEGER,
             policy_version INTEGER NOT NULL,
             UNIQUE (session_id, number)
+        );
+        """,
+        """
+        CREATE TABLE learned_columns (
+            connection_id TEXT NOT NULL,
+            database_name TEXT NOT NULL COLLATE NOCASE,
+            schema_name TEXT NOT NULL COLLATE NOCASE,
+            table_name TEXT NOT NULL COLLATE NOCASE,
+            column_name TEXT NOT NULL COLLATE NOCASE,
+            category TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            learned_at INTEGER NOT NULL,
+            PRIMARY KEY (connection_id, database_name, schema_name, table_name, column_name, rule)
+        );
+        CREATE TABLE settings (
+            name TEXT NOT NULL PRIMARY KEY,
+            value TEXT NOT NULL
         );
         """
     ];
@@ -171,6 +189,68 @@ public sealed class AiHistoryStore : IDisposable
         }
     }
 
+    /// <summary>Запомнить, что в колонке встретились личные данные. Самих значений здесь нет.</summary>
+    public void Learn(Guid connectionId, LearnedColumn column)
+    {
+        lock (_gate)
+        {
+            Execute(Open(), null, """
+                INSERT OR IGNORE INTO learned_columns
+                    (connection_id, database_name, schema_name, table_name, column_name, category, kind, rule, learned_at)
+                VALUES ($connection, $database, $schema, $table, $column, $category, $kind, $rule, $now);
+                """,
+                ("$connection", Key(connectionId)), ("$database", column.Origin.Database), ("$schema", column.Origin.Schema),
+                ("$table", column.Origin.Table), ("$column", column.Origin.Column), ("$category", column.Category.ToString()),
+                ("$kind", column.Kind.ToString()), ("$rule", column.Rule), ("$now", _time.GetUtcNow().ToUnixTimeMilliseconds()));
+        }
+    }
+
+    public IReadOnlyList<LearnedColumn> LearnedColumns(Guid connectionId)
+    {
+        lock (_gate)
+        {
+            using var command = Command(Open(), null, """
+                SELECT database_name, schema_name, table_name, column_name, category, kind, rule
+                FROM learned_columns WHERE connection_id = $connection ORDER BY learned_at, rule;
+                """, ("$connection", Key(connectionId)));
+            using var r = command.ExecuteReader();
+            var result = new List<LearnedColumn>();
+            while (r.Read())
+            {
+                result.Add(new LearnedColumn(new ColumnOrigin(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)),
+                    Enum.Parse<AiColumnCategory>(r.GetString(4)), Enum.Parse<PersonalKind>(r.GetString(5)), r.GetString(6)));
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>Удалить вызовы и сессии. Найденные личные колонки и идентификатор ключа остаются.</summary>
+    public void ClearCalls()
+    {
+        lock (_gate)
+            Execute(Open(), null, "BEGIN IMMEDIATE; DELETE FROM calls; DELETE FROM sessions; COMMIT;");
+    }
+
+    /// <summary>Идентификатор ключа псевдонимов; null — ключа ещё не было.</summary>
+    internal string? PseudonymKeyId()
+    {
+        lock (_gate)
+        {
+            using var command = Command(Open(), null, "SELECT value FROM settings WHERE name = 'pseudonym_key_id';");
+            return command.ExecuteScalar() as string;
+        }
+    }
+
+    /// <summary>Записать идентификатор, если его нет.</summary>
+    /// <returns>Сохранённый идентификатор: другой процесс мог записать свой раньше.</returns>
+    internal string SavePseudonymKeyId(string id)
+    {
+        lock (_gate)
+            Execute(Open(), null, "INSERT OR IGNORE INTO settings (name, value) VALUES ('pseudonym_key_id', $id);", ("$id", id));
+        return PseudonymKeyId()!;
+    }
+
     public void Dispose()
     {
         lock (_gate)
@@ -190,7 +270,7 @@ public sealed class AiHistoryStore : IDisposable
 
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         if (OperatingSystem.IsWindows())
-            CreateRestricted(_path);
+            AiPrivateFile.Create(_path);
 
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -214,7 +294,7 @@ public sealed class AiHistoryStore : IDisposable
             if (OperatingSystem.IsWindows())
             {
                 foreach (var file in new[] { _path + "-wal", _path + "-shm" }.Where(File.Exists))
-                    Restrict(file);
+                    AiPrivateFile.Restrict(file);
             }
 
             return _connection = connection;
@@ -249,35 +329,6 @@ public sealed class AiHistoryStore : IDisposable
     {
         if (version is < 0 or > SchemaVersion)
             throw new InvalidDataException("История ИИ создана более новой версией приложения.");
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void CreateRestricted(string path)
-    {
-        try
-        {
-            // Права задаются при создании, а не после: файл ни мгновения не доступен другим.
-            new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.ReadWrite | FileShare.Delete,
-                4096, FileOptions.None, OwnerOnly()).Dispose();
-        }
-        catch (IOException) when (File.Exists(path))
-        {
-            Restrict(path);
-        }
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void Restrict(string path) => new FileInfo(path).SetAccessControl(OwnerOnly());
-
-    [SupportedOSPlatform("windows")]
-    private static FileSecurity OwnerOnly()
-    {
-        var security = new FileSecurity();
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        using var identity = WindowsIdentity.GetCurrent();
-        foreach (var sid in new[] { identity.User!, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
-            security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
-        return security;
     }
 
     private static string Key(Guid id) => id.ToString("N");

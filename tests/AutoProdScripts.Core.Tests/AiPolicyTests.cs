@@ -97,6 +97,26 @@ public sealed class AiPolicyTests : IDisposable
     }
 
     [Fact]
+    public void ColumnRulesAreSavedAndChecked()
+    {
+        var profile = _box.Add("a", "srv");
+        _box.Allow(profile, databases: "Sales");
+        var policy = _box.Policies.Load().Policy;
+        var column = new AiColumnRule { Database = "Sales", Schema = "dbo", Table = "T", Column = "Iin", Date = DateTimeOffset.UnixEpoch };
+        policy.Connections[0].Exceptions.Add(column);
+        policy.Connections[0].ForcedMasks.Add(new AiColumnRule { Database = "Sales", Schema = "dbo", Table = "T", Column = "Code" });
+        _box.Policies.Save(policy);
+
+        var rule = _box.Access.Load().Connection("a").Rule;
+        Assert.Equal(("Iin", DateTimeOffset.UnixEpoch), (Assert.Single(rule.Exceptions).Column, rule.Exceptions[0].Date));
+        Assert.Equal("Code", Assert.Single(rule.ForcedMasks).Column);
+
+        // Правило без имени колонки закрывает доступ, а не пропускается.
+        File.WriteAllText(_box.PolicyPath, File.ReadAllText(_box.PolicyPath).Replace("\"Code\"", "\"\""));
+        Assert.NotNull(_box.Policies.Load().Error);
+    }
+
+    [Fact]
     public void ChangedAddressClosesAccessUntilAllowedAgain()
     {
         var profile = _box.Add("a", "srv");
