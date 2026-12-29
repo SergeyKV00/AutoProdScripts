@@ -117,7 +117,7 @@ public sealed class AiToolService : IAiToolService
             var budget = new AiJson.Budget();
             var table = new AiTable(item.Schema ?? string.Empty, item.Name, AiNames.Of(item.Kind),
                 budget.Fit(columns.Select(c => new AiColumn(c.Name, c.Type, c.IsNullable, c.IsKey))),
-                budget.Fit(keys.Select(k => new AiKey(k.Name, KeyKind(k.Detail)))));
+                budget.Fit(keys.Select(k => new AiKey(k.Name, k.Detail ?? string.Empty))));
             return new Output<AiTable>(table, table.Columns.Count, budget.Truncated);
         }, cancellationToken);
 
@@ -161,10 +161,6 @@ public sealed class AiToolService : IAiToolService
                 .ReadAsync(target.ConnectionString, item, token).ConfigureAwait(false);
             return new Output<AiDefinition>(definition, 1, definition.Truncated);
         }, cancellationToken);
-
-    // У баз с латинской сортировкой вид ключа приходит знаками вопроса; первичный ключ виден и по столбцам.
-    private static string KeyKind(string? detail) =>
-        detail is "первичный" or "уникальный" || detail?.Contains('→') == true ? detail : "первичный или уникальный";
 
     private static Output<IReadOnlyList<string>> List(IEnumerable<string> names)
     {

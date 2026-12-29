@@ -116,9 +116,7 @@ public sealed class AiToolTests : IClassFixture<AiDatabase>, IDisposable
         Assert.Equal([new("Id", "int", false, true), new("CustomerId", "int", false, false), new("Note", "nvarchar(max)", true, false)], table.Columns);
         Assert.Contains(table.Keys, k => k.Name == "FK_" + _db.Schema && k.Kind.EndsWith(_db.Schema + ".Customers"));
         var customers = Ok(await _service.DescribeTableAsync(_context, "Учебная", "tempdb", _db.Schema, "Customers", default));
-        Assert.Equal(["PK_" + _db.Schema, "UQ_" + _db.Schema], customers.Keys.Select(k => k.Name).Order());
-        // Точное слово зависит от сортировки базы, но знаков вопроса быть не должно.
-        Assert.All(customers.Keys, k => Assert.Contains(k.Kind, new[] { "первичный", "уникальный", "первичный или уникальный" }));
+        Assert.Equal([new("PK_" + _db.Schema, "первичный"), new("UQ_" + _db.Schema, "уникальный")], customers.Keys.OrderBy(k => k.Name));
 
         var view = Ok(await _service.DescribeTableAsync(_context, "Учебная", "tempdb", _db.Schema, "CustomerNames", default));
         Assert.Equal("View", view.Type);

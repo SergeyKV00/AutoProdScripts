@@ -147,8 +147,8 @@ public sealed class SqlServerMetadata : IDbMetadataProvider
             DbObjectKind.Procedure => (Objects("sys.procedures", "o.is_ms_shipped"), Schemaed(DbObjectKind.Procedure)),
             DbObjectKind.Function => ("""
                 SELECT s.name, o.name, CAST(o.is_ms_shipped AS int),
-                       CASE o.type WHEN 'FN' THEN 'скалярная' WHEN 'FS' THEN 'скалярная CLR'
-                                   WHEN 'IF' THEN 'табличная' WHEN 'TF' THEN 'табличная' ELSE 'табличная CLR' END
+                       CASE o.type WHEN 'FN' THEN N'скалярная' WHEN 'FS' THEN N'скалярная CLR'
+                                   WHEN 'IF' THEN N'табличная' WHEN 'TF' THEN N'табличная' ELSE N'табличная CLR' END
                 FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id
                 WHERE o.type IN ('FN', 'IF', 'TF', 'FS', 'FT')
                 ORDER BY s.name, o.name;
@@ -164,7 +164,7 @@ public sealed class SqlServerMetadata : IDbMetadataProvider
                 ORDER BY s.name, o.name;
                 """, Schemaed(DbObjectKind.Sequence)),
             DbObjectKind.Trigger => ("""
-                SELECT NULL, t.name, CAST(t.is_ms_shipped AS int), CASE WHEN t.is_disabled = 1 THEN 'отключён' END
+                SELECT NULL, t.name, CAST(t.is_ms_shipped AS int), CASE WHEN t.is_disabled = 1 THEN N'отключён' END
                 FROM sys.triggers AS t
                 WHERE t.parent_class = 0
                 ORDER BY t.name;
@@ -184,7 +184,7 @@ public sealed class SqlServerMetadata : IDbMetadataProvider
                 """, Plain(DbObjectKind.User)),
             DbObjectKind.Role => ("""
                 SELECT NULL, p.name, CASE WHEN p.is_fixed_role = 1 OR p.principal_id = 0 THEN 1 ELSE 0 END,
-                       CASE WHEN p.type = 'A' THEN 'роль приложения' END
+                       CASE WHEN p.type = 'A' THEN N'роль приложения' END
                 FROM sys.database_principals AS p
                 WHERE p.type IN ('R', 'A')
                 ORDER BY p.name;
@@ -220,7 +220,7 @@ public sealed class SqlServerMetadata : IDbMetadataProvider
                 return new DbObjectInfo(DbObjectKind.Column, r.GetString(0), Detail: detail.ToString());
             })),
             DbObjectKind.Key => ("""
-                SELECT k.name, CASE k.type WHEN 'PK' THEN 'первичный' ELSE 'уникальный' END
+                SELECT k.name, CASE k.type WHEN 'PK' THEN N'первичный' ELSE N'уникальный' END
                 FROM sys.key_constraints AS k WHERE k.parent_object_id = OBJECT_ID(@name)
                 UNION ALL
                 SELECT f.name, N'внешний → ' + OBJECT_SCHEMA_NAME(f.referenced_object_id) + N'.' + OBJECT_NAME(f.referenced_object_id)
@@ -228,8 +228,8 @@ public sealed class SqlServerMetadata : IDbMetadataProvider
                 ORDER BY 1;
                 """, Child(DbObjectKind.Key)),
             DbObjectKind.Index => ("""
-                SELECT i.name, LOWER(i.type_desc) + CASE WHEN i.is_unique = 1 THEN ', уникальный' ELSE '' END
-                       + CASE WHEN i.is_disabled = 1 THEN ', отключён' ELSE '' END
+                SELECT i.name, LOWER(i.type_desc) + CASE WHEN i.is_unique = 1 THEN N', уникальный' ELSE '' END
+                       + CASE WHEN i.is_disabled = 1 THEN N', отключён' ELSE '' END
                 FROM sys.indexes AS i
                 WHERE i.object_id = OBJECT_ID(@name) AND i.name IS NOT NULL
                 ORDER BY i.name;
