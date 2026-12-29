@@ -87,6 +87,9 @@ public sealed record QueryResult(
     /// <summary>Номер ошибки SQL Server; null — ошибки не было или она не от сервера.</summary>
     public int? ErrorNumber { get; init; }
 
+    /// <summary>Строка пакета, где случилась ошибка SQL Server.</summary>
+    public int? ErrorLine { get; init; }
+
     public ChangeOutcome Outcome { get; init; }
 
     /// <summary>Строк затронуто по данным сервера; null — неизвестно (например SET NOCOUNT ON).</summary>
@@ -152,6 +155,7 @@ public static partial class QueryRunner
         var messages = new List<string>();
         string? error = null;
         int? errorNumber = null;
+        int? errorLine = null;
         var watch = Stopwatch.StartNew();
 
         // Пул выключен: временные таблицы и настройки сессии не должны переживать запуск.
@@ -313,6 +317,7 @@ public static partial class QueryRunner
         catch (SqlException ex)
         {
             errorNumber = ex.Number;
+            errorLine = ex.LineNumber;
             // Без своего таймаута «-2» означает, что не дождались самого сервера (например при подключении).
             error = ex.Number == -2 && request.CommandTimeoutSeconds > 0
                 ? $"Превышен таймаут ({request.CommandTimeoutSeconds} с)."
@@ -330,6 +335,7 @@ public static partial class QueryRunner
         return new QueryResult(resultSets, messages, error, watch.Elapsed)
         {
             ErrorNumber = errorNumber,
+            ErrorLine = errorLine,
             Database = database,
             Outcome = outcome,
             AffectedRows = writes ? affected : null,

@@ -14,6 +14,9 @@ public sealed record AiCheckedColumn(ColumnLineage Lineage, ColumnDecision Decis
 public sealed record AiQueryCheck(
     string? Rule, string? Column, string? Message, IReadOnlyList<AiCheckedColumn> Columns, ColumnOrigin? ConfirmColumn)
 {
+    /// <summary>Номер ошибки SQL Server, если запрос отклонил он.</summary>
+    public int? ErrorNumber { get; init; }
+
     public bool IsAllowed => Rule is null;
 
     public bool NeedsConfirmation => ConfirmColumn is not null;
@@ -25,6 +28,8 @@ public sealed record AiQueryCheck(
 /// </summary>
 internal sealed partial class AiQueryPolicyValidator(ColumnOriginReader reader, ColumnClassifier classifier, string database)
 {
+    public const string TooComplex = "sql_too_complex";
+
     [GeneratedRegex(@"(?<![\p{L}\p{N}_])(IIN|PHONE|EMAIL|PERSON)_[0-9A-Z]{26}(?![\p{L}\p{N}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PseudonymPattern();
 
@@ -58,11 +63,18 @@ internal sealed partial class AiQueryPolicyValidator(ColumnOriginReader reader, 
                 .Select(c => new AiCheckedColumn(c, classifier.Classify(c))).ToList();
             return new AiQueryCheck(null, null, null, columns, binder.EqualityColumn);
         }
+        catch (InsufficientExecutionStackException)
+        {
+            return new AiQueryCheck(TooComplex, null, Describe(TooComplex), [], null);
+        }
         catch (AiQueryRejectedException ex)
         {
             // Имя колонки могла придумать модель: похожее на личные данные не повторяем.
             var column = ex.Column is null ? null : AiPersonalFormats.Replace(ex.Column);
-            return new AiQueryCheck(ex.Rule, column, Describe(ex.Rule), [], null);
+            var message = ex.ErrorNumber is { } number ? AiErrorText.Describe(number, name: ex.Name) : Describe(ex.Rule);
+            if (ex.Rule == "syntax" && SqlSyntax.Check(sql).FirstOrDefault() is { } error)
+                message += $" Строка {error.Line}.";
+            return new AiQueryCheck(ex.Rule, column, message, [], null) { ErrorNumber = ex.ErrorNumber };
         }
     }
 
@@ -150,6 +162,7 @@ internal sealed partial class AiQueryPolicyValidator(ColumnOriginReader reader, 
 
     internal static string Describe(string rule) => rule.Split(':')[0] switch
     {
+        TooComplex => "Запрос слишком длинный или слишком глубоко вложен.",
         "syntax" => "Не удалось разобрать SQL.",
         "read_only" => "Разрешено только чтение.",
         "single_batch" or "single_statement" or "select_only" => "Нужен ровно один запрос SELECT, без GO и других инструкций.",

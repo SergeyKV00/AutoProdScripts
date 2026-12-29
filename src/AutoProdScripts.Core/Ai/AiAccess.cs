@@ -58,6 +58,8 @@ public sealed class AiAccessSnapshot
 
     public long PolicyVersion => _policy.Version;
 
+    public AiLimits Limits => _policy.Limits;
+
     /// <summary>Имена подключений, к которым сейчас есть доступ.</summary>
     public IReadOnlyList<string> ConnectionNames() =>
         Allowed().Where(a => IsSameServer(a.Profile, a.Rule)).Select(a => a.Profile.Name).ToList();

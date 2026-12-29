@@ -17,6 +17,8 @@ public sealed class AiPolicy
     /// <summary>Растёт при каждом сохранении; пишется в историю вызовов.</summary>
     public long Version { get; set; }
 
+    public AiLimits Limits { get; set; } = new();
+
     public List<AiConnectionRule> Connections { get; set; } = new();
 }
 
@@ -33,6 +35,9 @@ public sealed class AiConnectionRule
 
     /// <summary>Разрешено читать очищенный текст процедур, функций, представлений и таблиц.</summary>
     public bool AllowObjectDefinitions { get; set; }
+
+    /// <summary>Выполнять запросы без вопроса. Точный поиск по личной колонке спрашивает всё равно.</summary>
+    public bool AllowAiQueriesWithoutConfirmation { get; set; }
 
     /// <summary>Колонки, которые пользователь разрешил передавать как есть. Действуют только на прямой вывод.</summary>
     public List<AiColumnRule> Exceptions { get; set; } = new();
@@ -110,6 +115,7 @@ public sealed class AiPolicyStore
         var copy = new AiPolicy
         {
             Version = Math.Max(current.Policy.Version, policy.Version) + 1,
+            Limits = policy.Limits,
             Connections = policy.Connections
         };
         if (!IsValid(copy))
@@ -129,6 +135,7 @@ public sealed class AiPolicyStore
     private static bool IsValid(AiPolicy policy) =>
         policy.Format == AiPolicy.CurrentFormat
         && policy.Version >= 0
+        && policy.Limits is { IsValid: true }
         && policy.Connections is not null
         && policy.Connections.All(c => c is { ServerFingerprint.Length: > 0, Databases: not null, Exceptions: not null, ForcedMasks: not null }
                                        && c.ConnectionId != Guid.Empty

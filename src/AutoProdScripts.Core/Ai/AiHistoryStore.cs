@@ -1,3 +1,5 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace AutoProdScripts.Core.Ai;
@@ -15,9 +17,32 @@ public enum AiCallStatus
 /// <summary>Что известно до вызова. Строку поиска и SQL хранилище очищает само.</summary>
 /// <param name="ConnectionId">null — подключение не разрешено: чужие имена и текст модели не пишем.</param>
 public sealed record AiCallStart(
-    string Tool, long PolicyVersion, Guid? ConnectionId = null, string? Database = null, string? Search = null, string? Sql = null);
+    string Tool, long PolicyVersion, Guid? ConnectionId = null, string? Database = null, string? Search = null, string? Sql = null)
+{
+    public IReadOnlyList<AiCallParameter> Parameters { get; init; } = [];
+}
 
-public sealed record AiCallEnd(AiCallStatus Status, int? Rows, bool Truncated, long DurationMs, int? ErrorNumber);
+/// <summary>Параметр запроса без значения.</summary>
+public sealed record AiCallParameter(string Name, string Type, bool IsNull);
+
+public sealed record AiCallEnd(AiCallStatus Status, int? Rows, bool Truncated, long DurationMs, int? ErrorNumber)
+{
+    /// <summary>Код отказа.</summary>
+    public string? Code { get; init; }
+
+    /// <summary>Сработавший лимит, в том числе обрезавший ответ.</summary>
+    public string? Limit { get; init; }
+
+    public int? RemainingQueries { get; init; }
+
+    /// <summary>Итог подтверждения; null — оно не требовалось или до него не дошло.</summary>
+    public AiConfirmAnswer? Confirmation { get; init; }
+
+    /// <summary>Защищённые колонки в условиях запроса.</summary>
+    public IReadOnlyList<string> ConditionColumns { get; init; } = [];
+
+    public IReadOnlyList<AiMaskedColumn> Columns { get; init; } = [];
+}
 
 public sealed record AiCallRecord(
     long Id,
@@ -35,7 +60,15 @@ public sealed record AiCallRecord(
     bool Truncated,
     long? DurationMs,
     int? ErrorNumber,
-    long PolicyVersion);
+    long PolicyVersion)
+{
+    public string? Code { get; init; }
+    public string? Limit { get; init; }
+    public int? RemainingQueries { get; init; }
+    public AiConfirmAnswer? Confirmation { get; init; }
+    public IReadOnlyList<string> ConditionColumns { get; init; } = [];
+    public IReadOnlyList<AiCallParameter> Parameters { get; init; } = [];
+}
 
 /// <summary>Колонка, в значениях которой нашлись личные данные.</summary>
 public sealed record LearnedColumn(ColumnOrigin Origin, AiColumnCategory Category, PersonalKind Kind, string Rule);
@@ -46,7 +79,10 @@ public sealed record LearnedColumn(ColumnOrigin Origin, AiColumnCategory Categor
 /// </summary>
 public sealed class AiHistoryStore : IDisposable
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
+
+    /// <summary>Сколько дней хранятся вызовы.</summary>
+    public const int KeepDays = 90;
 
     // Обновление до версии i+1 — элемент i. Уже выпущенные элементы не менять, только дописывать новые.
     private static readonly string[] Migrations =
@@ -94,8 +130,42 @@ public sealed class AiHistoryStore : IDisposable
             name TEXT NOT NULL PRIMARY KEY,
             value TEXT NOT NULL
         );
+        """,
+        """
+        ALTER TABLE calls ADD COLUMN remaining_queries INTEGER;
+        ALTER TABLE calls ADD COLUMN limit_name TEXT;
+        ALTER TABLE calls ADD COLUMN code TEXT;
+        ALTER TABLE calls ADD COLUMN condition_columns TEXT;
+        ALTER TABLE calls ADD COLUMN confirmation TEXT;
+        ALTER TABLE calls ADD COLUMN parameters TEXT;
+        CREATE INDEX calls_started ON calls (started_at);
+        CREATE TABLE call_columns (
+            call_id INTEGER NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            sources TEXT NOT NULL,
+            category TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            confidence TEXT NOT NULL,
+            action TEXT NOT NULL,
+            exception_applied INTEGER NOT NULL,
+            PRIMARY KEY (call_id, position)
+        );
+        CREATE TABLE rate_events (
+            connection_id TEXT NOT NULL,
+            at INTEGER NOT NULL
+        );
+        CREATE INDEX rate_events_connection ON rate_events (connection_id, at);
+        CREATE TABLE session_usage (
+            session_id TEXT NOT NULL PRIMARY KEY,
+            queries INTEGER NOT NULL,
+            bytes INTEGER NOT NULL,
+            used_at INTEGER NOT NULL
+        );
         """
     ];
+
+    private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly string _path;
     private readonly TimeProvider _time;
@@ -129,16 +199,18 @@ public sealed class AiHistoryStore : IDisposable
 
             using var command = Command(connection, transaction, """
                 INSERT INTO calls (session_id, number, started_at, tool, connection_id, database_name, search_text,
-                                   sql_text, sql_length, status, policy_version)
+                                   sql_text, sql_length, status, policy_version, parameters)
                 SELECT s.id, (SELECT COALESCE(MAX(c.number), 0) + 1 FROM calls AS c WHERE c.session_id = s.id),
-                       $now, $tool, $connection, $database, $search, $sql, $length, $status, $policy
+                       $now, $tool, $connection, $database, $search, $sql, $length, $status, $policy, $parameters
                 FROM sessions AS s WHERE s.id = $id AND s.source = $source
                 RETURNING id;
                 """,
                 ("$id", session), ("$source", context.Source.ToString()), ("$now", now), ("$tool", call.Tool),
                 ("$connection", call.ConnectionId is { } id ? Key(id) : null), ("$database", call.Database),
                 ("$search", search), ("$sql", sql?.Text), ("$length", sql?.Length),
-                ("$status", AiCallStatus.Started.ToString()), ("$policy", call.PolicyVersion));
+                ("$status", AiCallStatus.Started.ToString()), ("$policy", call.PolicyVersion),
+                ("$parameters", call.Parameters.Count == 0 ? null : JsonSerializer.Serialize(
+                    call.Parameters.Select(p => p with { Name = AiPersonalFormats.Replace(p.Name) }), Json)));
             var record = command.ExecuteScalar() as long?
                          ?? throw new InvalidOperationException("Сессия уже принадлежит другому источнику.");
             transaction.Commit();
@@ -146,19 +218,91 @@ public sealed class AiHistoryStore : IDisposable
         }
     }
 
-    public void Complete(long id, AiCallEnd end)
+    public void Complete(long id, AiCallEnd end) => Write(db =>
+    {
+        db.Execute("""
+            UPDATE calls SET status = $status, row_count = $rows, truncated = $truncated,
+                             duration_ms = $duration, error_number = $error, code = $code, limit_name = $limit,
+                             remaining_queries = $remaining, confirmation = $confirmation, condition_columns = $conditions
+            WHERE id = $id;
+            """,
+            ("$id", id), ("$status", end.Status.ToString()), ("$rows", end.Rows), ("$truncated", end.Truncated ? 1 : 0),
+            ("$duration", end.DurationMs), ("$error", end.ErrorNumber), ("$code", end.Code), ("$limit", end.Limit),
+            ("$remaining", end.RemainingQueries), ("$confirmation", end.Confirmation?.ToString()),
+            ("$conditions", end.ConditionColumns.Count == 0 ? null : JsonSerializer.Serialize(end.ConditionColumns, Json)));
+        for (var i = 0; i < end.Columns.Count; i++)
+        {
+            var column = end.Columns[i];
+            db.Execute("""
+                INSERT INTO call_columns (call_id, position, name, sources, category, rule, confidence, action, exception_applied)
+                VALUES ($id, $position, $name, $sources, $category, $rule, $confidence, $action, $exception);
+                """,
+                // Имя колонки могла придумать модель.
+                ("$id", id), ("$position", i), ("$name", AiPersonalFormats.Replace(column.Name)),
+                ("$sources", JsonSerializer.Serialize(column.Sources, Json)), ("$category", column.Category.ToString()),
+                ("$rule", column.Rule), ("$confidence", column.Confidence.ToString()), ("$action", column.Action.ToString()),
+                ("$exception", column.ExceptionApplied ? 1 : 0));
+        }
+
+        return 0;
+    });
+
+    /// <summary>Колонки ответа одного вызова.</summary>
+    public IReadOnlyList<AiMaskedColumn> CallColumns(long callId) => Write(db => db.Read("""
+        SELECT name, sources, category, rule, confidence, action, exception_applied
+        FROM call_columns WHERE call_id = $id ORDER BY position;
+        """,
+        r => new AiMaskedColumn(r.GetString(0), JsonSerializer.Deserialize<List<ColumnOrigin>>(r.GetString(1), Json)!,
+            Enum.Parse<AiColumnCategory>(r.GetString(2)), r.GetString(3), Enum.Parse<AiConfidence>(r.GetString(4)),
+            Enum.Parse<AiColumnAction>(r.GetString(5)), r.GetInt32(6) != 0), ("$id", callId)));
+
+    /// <summary>Удалить вызовы старше <see cref="KeepDays"/> дней. Делается и само при первом обращении к истории.</summary>
+    public void DeleteExpired() => Write(db =>
+    {
+        DeleteExpired(db);
+        return 0;
+    });
+
+    private void DeleteExpired(Session db)
+    {
+        var old = _time.GetUtcNow().AddDays(-KeepDays).ToUnixTimeMilliseconds();
+        db.Execute("""
+            DELETE FROM calls WHERE started_at < $old;
+            DELETE FROM sessions WHERE started_at < $old AND NOT EXISTS (SELECT 1 FROM calls WHERE calls.session_id = sessions.id);
+            DELETE FROM session_usage WHERE used_at < $old;
+            """, ("$old", old));
+    }
+
+    /// <summary>Одна транзакция с блокировкой записи: другой процесс не вмешается между чтением и изменением.</summary>
+    internal T Write<T>(Func<Session, T> body)
     {
         lock (_gate)
         {
-            Execute(Open(), null, """
-                UPDATE calls SET status = $status, row_count = $rows, truncated = $truncated,
-                                 duration_ms = $duration, error_number = $error
-                WHERE id = $id;
-                """,
-                ("$id", id), ("$status", end.Status.ToString()), ("$rows", end.Rows), ("$truncated", end.Truncated ? 1 : 0),
-                ("$duration", end.DurationMs), ("$error", end.ErrorNumber));
+            var connection = Open();
+            using var transaction = connection.BeginTransaction(deferred: false);
+            var result = body(new Session(connection, transaction));
+            transaction.Commit();
+            return result;
         }
     }
+
+    internal sealed class Session(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        public void Execute(string sql, params (string Name, object? Value)[] parameters) =>
+            AiHistoryStore.Execute(connection, transaction, sql, parameters);
+
+        public List<T> Read<T>(string sql, Func<SqliteDataReader, T> row, params (string Name, object? Value)[] parameters)
+        {
+            using var command = Command(connection, transaction, sql, parameters);
+            using var reader = command.ExecuteReader();
+            var result = new List<T>();
+            while (reader.Read())
+                result.Add(row(reader));
+            return result;
+        }
+    }
+
+    internal string Directory => Path.GetDirectoryName(_path)!;
 
     /// <summary>Вызовы одной сессии по порядку.</summary>
     public IReadOnlyList<AiCallRecord> Calls(Guid sessionId)
@@ -167,7 +311,8 @@ public sealed class AiHistoryStore : IDisposable
         {
             using var command = Command(Open(), null, """
                 SELECT c.id, s.source, c.number, c.started_at, c.tool, c.connection_id, c.database_name, c.search_text,
-                       c.sql_text, c.sql_length, c.status, c.row_count, c.truncated, c.duration_ms, c.error_number, c.policy_version
+                       c.sql_text, c.sql_length, c.status, c.row_count, c.truncated, c.duration_ms, c.error_number, c.policy_version,
+                       c.code, c.limit_name, c.remaining_queries, c.confirmation, c.condition_columns, c.parameters
                 FROM calls AS c JOIN sessions AS s ON s.id = c.session_id
                 WHERE c.session_id = $id ORDER BY c.number;
                 """, ("$id", Key(sessionId)));
@@ -182,7 +327,15 @@ public sealed class AiHistoryStore : IDisposable
                     DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)), r.GetString(4),
                     Text(5) is { } id ? Guid.Parse(id) : null, Text(6), Text(7), Text(8), Number(9),
                     Enum.Parse<AiCallStatus>(r.GetString(10)), Number(11), r.GetInt32(12) != 0,
-                    r.IsDBNull(13) ? null : r.GetInt64(13), Number(14), r.GetInt64(15)));
+                    r.IsDBNull(13) ? null : r.GetInt64(13), Number(14), r.GetInt64(15))
+                {
+                    Code = Text(16),
+                    Limit = Text(17),
+                    RemainingQueries = Number(18),
+                    Confirmation = Text(19) is { } answer ? Enum.Parse<AiConfirmAnswer>(answer) : null,
+                    ConditionColumns = Text(20) is { } names ? JsonSerializer.Deserialize<List<string>>(names, Json)! : [],
+                    Parameters = Text(21) is { } list ? JsonSerializer.Deserialize<List<AiCallParameter>>(list, Json)! : []
+                });
             }
 
             return result;
@@ -225,7 +378,7 @@ public sealed class AiHistoryStore : IDisposable
         }
     }
 
-    /// <summary>Удалить вызовы и сессии. Найденные личные колонки и идентификатор ключа остаются.</summary>
+    /// <summary>Удалить вызовы и сессии. Найденные личные колонки, идентификатор ключа и счётчики лимитов остаются.</summary>
     public void ClearCalls()
     {
         lock (_gate)
@@ -268,7 +421,7 @@ public sealed class AiHistoryStore : IDisposable
         if (_connection is not null)
             return _connection;
 
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        System.IO.Directory.CreateDirectory(Directory);
         if (OperatingSystem.IsWindows())
             AiPrivateFile.Create(_path);
 
@@ -295,6 +448,12 @@ public sealed class AiHistoryStore : IDisposable
             {
                 foreach (var file in new[] { _path + "-wal", _path + "-shm" }.Where(File.Exists))
                     AiPrivateFile.Restrict(file);
+            }
+
+            using (var transaction = connection.BeginTransaction(deferred: false))
+            {
+                DeleteExpired(new Session(connection, transaction));
+                transaction.Commit();
             }
 
             return _connection = connection;
@@ -331,7 +490,7 @@ public sealed class AiHistoryStore : IDisposable
             throw new InvalidDataException("История ИИ создана более новой версией приложения.");
     }
 
-    private static string Key(Guid id) => id.ToString("N");
+    internal static string Key(Guid id) => id.ToString("N");
 
     private static void Execute(SqliteConnection connection, SqliteTransaction? transaction, string sql,
         params (string Name, object? Value)[] parameters)

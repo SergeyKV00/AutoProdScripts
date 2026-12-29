@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -11,9 +10,6 @@ namespace AutoProdScripts.Core.Tests;
 [SupportedOSPlatform("windows")]
 public sealed class AiPseudonymTests : IDisposable
 {
-    /// <summary>Только для дочернего процесса из <see cref="ProcessesShareOneKey"/>.</summary>
-    private const string ChildVariable = "APS_TEST_PSEUDONYM_DIR";
-
     private readonly AiSandbox _box = new();
 
     private string KeyPath => Path.Combine(_box.Directory, "ai-pseudonym.key");
@@ -182,61 +178,24 @@ public sealed class AiPseudonymTests : IDisposable
         Assert.Equal(before, File.Exists(KeyPath) ? File.ReadAllBytes(KeyPath) : null);
     }
 
-    /// <summary>Дочерний процесс: ждёт общего сигнала и записывает псевдоним. В обычном запуске проверять нечего.</summary>
+    /// <summary>Выполняется в дочернем процессе; в обычном запуске проверять нечего.</summary>
     [Fact]
     public void ChildProcessCreatesPseudonym()
     {
-        if (Environment.GetEnvironmentVariable(ChildVariable) is not { Length: > 0 } directory)
+        if (ChildProcesses.WaitForStart() is not { } directory)
             return;
         using var history = new AiHistoryStore(Path.Combine(directory, "ai-history.db"));
-        File.WriteAllText(Path.Combine(directory, Environment.ProcessId + ".ready"), "");
-        for (var i = 0; i < 1500 && !File.Exists(Path.Combine(directory, "go")); i++)
-            Thread.Sleep(20);
         using var key = new PseudonymKeyStore(Path.Combine(directory, "ai-pseudonym.key"), history).Open();
-        File.WriteAllText(Path.Combine(directory, Environment.ProcessId + ".result"),
-            new LocalPseudonymProvider(key).Create(PersonalKind.Phone, "+77000001122"));
+        ChildProcesses.Report(directory, new LocalPseudonymProvider(key).Create(PersonalKind.Phone, "+77000001122"));
     }
 
     [Fact]
     public async Task ProcessesShareOneKey()
     {
         var directory = Directory.CreateDirectory(Path.Combine(_box.Directory, "shared")).FullName;
-        var processes = Enumerable.Range(0, 3).Select(_ =>
-        {
-            var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-            foreach (var argument in new[]
-                     {
-                         "vstest", typeof(AiPseudonymTests).Assembly.Location,
-                         $"/Tests:{typeof(AiPseudonymTests).FullName}.{nameof(ChildProcessCreatesPseudonym)}"
-                     })
-                start.ArgumentList.Add(argument);
-            start.Environment[ChildVariable] = directory;
-            return Process.Start(start)!;
-        }).ToList();
-        try
-        {
-            var output = processes.Select(p => p.StandardOutput.ReadToEndAsync()).ToList();
-            var errors = processes.Select(p => p.StandardError.ReadToEndAsync()).ToList();
-            for (var i = 0; i < 1500 && Directory.GetFiles(directory, "*.ready").Length < 3 && !processes.Any(p => p.HasExited); i++)
-                await Task.Delay(20);
-            File.WriteAllText(Path.Combine(directory, "go"), "");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            await Task.WhenAll(processes.Select(p => p.WaitForExitAsync(timeout.Token)));
 
-            Assert.True(processes.All(p => p.ExitCode == 0), string.Join('\n', await Task.WhenAll(output.Concat(errors))));
-        }
-        finally
-        {
-            foreach (var process in processes)
-            {
-                if (!process.HasExited)
-                    process.Kill(entireProcessTree: true);
-                process.Dispose();
-            }
-        }
+        var results = await ChildProcesses.RunAsync(directory, $"{typeof(AiPseudonymTests).FullName}.{nameof(ChildProcessCreatesPseudonym)}", 3);
 
-        var results = Directory.GetFiles(directory, "*.result").Select(File.ReadAllText).ToList();
-        Assert.Equal(3, results.Count);
         Assert.StartsWith("PHONE_", Assert.Single(results.Distinct()));
     }
 }

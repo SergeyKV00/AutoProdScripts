@@ -27,6 +27,12 @@ internal sealed record DescribedColumn(string? Name, SourceColumn? Source);
 /// <summary>Запрос отклонён. Значений и сообщений сервера здесь нет.</summary>
 internal sealed class AiQueryRejectedException(string rule, string? column = null) : Exception(rule)
 {
+    /// <summary>Номер ошибки SQL Server, если отказал он.</summary>
+    public int? ErrorNumber { get; init; }
+
+    /// <summary>Имя из запроса, на которое указал сервер.</summary>
+    public string? Name { get; init; }
+
     public string Rule { get; } = rule;
     public string? Column { get; } = column;
 }
@@ -44,7 +50,7 @@ internal sealed class ColumnOriginReader(Func<string, string> connectionString, 
 
     private const string DescribeSql = """
         SELECT column_ordinal, name, system_type_name, source_server, source_database, source_schema, source_table,
-               source_column, is_computed_column, error_number
+               source_column, is_computed_column, error_number, error_message
         FROM sys.dm_exec_describe_first_result_set(@tsql, @params, 1)
         WHERE is_hidden = 0 OR error_number IS NOT NULL
         ORDER BY column_ordinal
@@ -176,7 +182,16 @@ internal sealed class ColumnOriginReader(Func<string, string> connectionString, 
         ], cancellationToken).ConfigureAwait(false);
         var rows = sets[0].Rows;
         if (rows.Count == 0 || rows.Any(r => r[9] is not null))
-            throw new AiQueryRejectedException("describe");
+        {
+            // Причина — в первой строке; следующие лишь сообщают, что описать запрос не вышло.
+            var number = rows.Select(r => r[9] as int?).FirstOrDefault(n => n is not null);
+            var message = rows.Select(r => r[10] as string).FirstOrDefault(m => m is not null);
+            throw new AiQueryRejectedException("describe")
+            {
+                ErrorNumber = number,
+                Name = number is { } n ? AiErrorText.Name(n, message, sql) : null
+            };
+        }
 
         var result = new List<Described>();
         foreach (var row in rows)
@@ -228,7 +243,7 @@ internal sealed class ColumnOriginReader(Func<string, string> connectionString, 
             CommandTimeoutSeconds = TimeoutSeconds
         }, cancellationToken).ConfigureAwait(false);
         // Сообщение сервера может повторять текст запроса — наружу только номер.
-        return result.Success ? result.ResultSets : throw new AiQueryRejectedException("server:" + (result.ErrorNumber ?? 0));
+        return result.Success ? result.ResultSets : throw new AiQueryRejectedException("server") { ErrorNumber = result.ErrorNumber ?? 0 };
     }
 
     private static string TypeOf(SqlParameterKind kind) => kind switch

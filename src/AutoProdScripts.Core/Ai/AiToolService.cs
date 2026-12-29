@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using AutoProdScripts.Core.Completion;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Explorer;
@@ -46,16 +47,19 @@ public sealed class AiToolService : IAiToolService
     private readonly AiAccess _access;
     private readonly AiHistoryStore _history;
     private readonly Func<DbProvider, IDbMetadataProvider> _metadata;
+    private readonly AiRateLimitStore _usage;
     private readonly TimeProvider _time;
     private readonly ConcurrentDictionary<string, (SqlSchemaCache Schema, long Created)> _schemas = new();
 
+    /// <param name="usage">Общий с <see cref="AiQueryService"/>: объём ответов считается вместе.</param>
     public AiToolService(AiAccess access, AiHistoryStore history,
-        Func<DbProvider, IDbMetadataProvider>? metadata = null, TimeProvider? time = null)
+        Func<DbProvider, IDbMetadataProvider>? metadata = null, TimeProvider? time = null, AiRateLimitStore? usage = null)
     {
         _access = access;
         _history = history;
         _metadata = metadata ?? DbMetadata.For;
         _time = time ?? TimeProvider.System;
+        _usage = usage ?? new AiRateLimitStore(history);
     }
 
     private sealed record Output<T>(T Data, int Rows, bool Truncated);
@@ -258,7 +262,7 @@ public sealed class AiToolService : IAiToolService
             try
             {
                 _history.Complete(record, new AiCallEnd(
-                    result.Status, rows, result.Truncated, watch.ElapsedMilliseconds, result.ErrorNumber));
+                    result.Status, rows, result.Truncated, watch.ElapsedMilliseconds, result.ErrorNumber) { Code = result.Code });
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -271,8 +275,13 @@ public sealed class AiToolService : IAiToolService
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (_usage.RemainingBytes(context, access.Limits) == 0)
+                return Finish(OutOfBytes<T>(), null);
             var output = await body(access, cancellationToken).ConfigureAwait(false);
-            return Finish(new AiToolResult<T>(AiCallStatus.Ok, output.Data, output.Truncated), output.Rows);
+            var answer = new AiToolResult<T>(AiCallStatus.Ok, output.Data, output.Truncated);
+            return _usage.TryAddBytes(context, JsonSerializer.SerializeToUtf8Bytes(answer).Length, access.Limits)
+                ? Finish(answer, output.Rows)
+                : Finish(OutOfBytes<T>(), null);
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
@@ -285,7 +294,7 @@ public sealed class AiToolService : IAiToolService
         }
         catch (SqlException ex)
         {
-            return Finish(new AiToolResult<T>(AiCallStatus.Error, null, Error: Describe(ex.Number), ErrorNumber: ex.Number), null);
+            return Finish(new AiToolResult<T>(AiCallStatus.Error, null, Error: AiErrorText.Describe(ex.Number), ErrorNumber: ex.Number), null);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -294,8 +303,11 @@ public sealed class AiToolService : IAiToolService
         }
     }
 
+    private static AiToolResult<T> OutOfBytes<T>() where T : class =>
+        new(AiCallStatus.Denied, null, Error: "Исчерпан объём ответов за сессию.") { Code = AiRateLimitStore.BytesLimit };
+
     /// <summary>Что из названного моделью можно записать: только то, что есть в политике.</summary>
-    private static (Guid? Connection, string? Database) Allowed(AiAccessSnapshot access, string? connection, string? database)
+    internal static (Guid? Connection, string? Database) Allowed(AiAccessSnapshot access, string? connection, string? database)
     {
         if (connection is null)
             return (null, null);
@@ -310,17 +322,4 @@ public sealed class AiToolService : IAiToolService
             return (id, null);
         }
     }
-
-    /// <summary>Свой текст по номеру: сообщение сервера может содержать адрес, имя входа и данные.</summary>
-    private static string Describe(int number) => number switch
-    {
-        -2 => "Превышено время ожидания ответа сервера.",
-        18452 or 18456 or 18486 or 18487 or 18488 => "Сервер не принял вход.",
-        4060 or 911 or 916 => "База недоступна для этого входа.",
-        229 or 230 or 297 or 300 => "Недостаточно прав.",
-        1205 => "Запрос прерван из-за взаимной блокировки.",
-        -1 or 2 or 20 or 53 or 64 or 121 or 233 or 258 or 1225 or 10053 or 10054 or 10060 or 10061 or 11001
-            => "Не удалось связаться с сервером.",
-        _ => "Ошибка SQL Server."
-    };
 }

@@ -82,13 +82,18 @@ public sealed class AiHistoryTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(_box.HistoryPath));
     }
 
-    [Fact]
-    public void FirstSchemaIsUpgradedWithoutLosingCalls()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void OldSchemaIsUpgradedWithoutLosingCalls(int version)
     {
         _box.History.Begin(_chat, new AiCallStart("t", 1));
         _box.History.Dispose();
-        // Файл в том виде, в каком его оставила первая версия схемы.
-        Raw("DROP TABLE learned_columns; DROP TABLE settings; PRAGMA user_version = 1;");
+        // Файл в том виде, в каком его оставила прежняя версия схемы.
+        Raw("DROP INDEX calls_started; DROP TABLE call_columns; DROP TABLE rate_events; DROP TABLE session_usage;"
+            + string.Concat(new[] { "remaining_queries", "limit_name", "code", "condition_columns", "confirmation", "parameters" }
+                .Select(c => $"ALTER TABLE calls DROP COLUMN {c};"))
+            + (version == 1 ? "DROP TABLE learned_columns; DROP TABLE settings;" : "") + $"PRAGMA user_version = {version};");
 
         using var history = new AiHistoryStore(_box.HistoryPath);
         var connection = Guid.NewGuid();
@@ -96,11 +101,29 @@ public sealed class AiHistoryTests : IDisposable
         history.Learn(connection, column);
         history.Learn(connection, column);
 
-        Assert.Single(history.Calls(_chat.SessionId));
+        Assert.Empty(Assert.Single(history.Calls(_chat.SessionId)).Parameters);
         Assert.Equal(column, Assert.Single(history.LearnedColumns(connection)));
         history.ClearCalls();
         Assert.Empty(history.Calls(_chat.SessionId));
         Assert.Single(history.LearnedColumns(connection));
+    }
+
+    [Fact]
+    public void CallsLiveNinetyDays()
+    {
+        var old = _box.History.Begin(_chat, new AiCallStart("old", 1));
+        _box.History.Complete(old, new AiCallEnd(AiCallStatus.Ok, 1, false, 1, null)
+        {
+            Columns = [new AiMaskedColumn("C", [], AiColumnCategory.Ordinary, "none", AiConfidence.Low, AiColumnAction.Pass, false)]
+        });
+        _box.History.Begin(_chat, new AiCallStart("new", 1));
+        Raw($"UPDATE calls SET started_at = {DateTimeOffset.UtcNow.AddDays(-91).ToUnixTimeMilliseconds()} WHERE id = {old};");
+
+        Assert.Single(_box.History.CallColumns(old));
+        _box.History.DeleteExpired();
+
+        Assert.Equal("new", Assert.Single(_box.History.Calls(_chat.SessionId)).Tool);
+        Assert.Empty(_box.History.CallColumns(old));
     }
 
     [Fact]

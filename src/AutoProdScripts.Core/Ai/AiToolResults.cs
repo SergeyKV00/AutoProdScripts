@@ -12,6 +12,25 @@ public sealed record AiToolResult<T>(AiCallStatus Status, T? Data, bool Truncate
 {
     [JsonConverter(typeof(JsonStringEnumConverter<AiCallStatus>))]
     public AiCallStatus Status { get; init; } = Status;
+
+    /// <summary>Код отказа: нарушенное правило или исчерпанный лимит.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Code { get; init; }
+
+    /// <summary>Колонка, из-за которой запрос отклонён.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Column { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RetryAfterSeconds { get; init; }
+
+    /// <summary>Сколько запросов SQL осталось в сессии.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RemainingQueries { get; init; }
+
+    /// <summary>Сколько байт ответов осталось в сессии.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RemainingBytes { get; init; }
 }
 
 /// <summary>Типы объектов, которые можно искать.</summary>
@@ -42,6 +61,15 @@ public sealed record AiRelationship(
 
 public sealed record AiRelationships(string Schema, string Table, IReadOnlyList<AiRelationship> Relationships);
 
+/// <param name="Shown">Pass — как есть, Pseudonym — псевдоним, Mask и Hide — скрыто.</param>
+public sealed record AiResultColumn(string Name, AiColumnCategory Category, AiColumnAction Shown);
+
+/// <param name="TruncatedBy">Почему показано не всё: rows, bytes, cell, read.</param>
+/// <param name="Note">Пояснение, если число строк в базе неизвестно.</param>
+public sealed record AiQueryResult(
+    IReadOnlyList<AiResultColumn> Columns, IReadOnlyList<object?[]> Rows, int ReturnedRows,
+    IReadOnlyList<string> TruncatedBy, string? Note);
+
 internal static class AiNames
 {
     public static string Of(DbObjectKind kind) => kind == DbObjectKind.TableTrigger ? "Trigger" : kind.ToString();
@@ -62,9 +90,10 @@ internal static class AiJson
     public const int MaxResponseBytes = 256 * 1024;
 
     /// <summary>Остаток места в ответе. Размер считается с экранированием кириллицы — это верхняя граница.</summary>
-    public sealed class Budget
+    public sealed class Budget(long maxBytes = MaxResponseBytes)
     {
-        private int _left = MaxResponseBytes - 4 * 1024;
+        // Запас на остальные поля ответа.
+        private long _left = maxBytes - Math.Min(4 * 1024, maxBytes / 4);
 
         public bool Truncated { get; private set; }
 

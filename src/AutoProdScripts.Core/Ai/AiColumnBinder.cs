@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AutoProdScripts.Core.Execution;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 
@@ -78,6 +79,7 @@ internal sealed class AiColumnBinder(
     /// <param name="plain">Запрос не внутри условия или выражения: в его WHERE допустимо точное равенство.</param>
     private IReadOnlyList<ColumnLineage> Query(QueryExpression query, Scope? outer, bool plain)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         _known.Add(query);
         if (query.ForClause is not null)
             throw new AiQueryRejectedException("for_clause");
@@ -248,6 +250,7 @@ internal sealed class AiColumnBinder(
 
     private IReadOnlyList<Relation> Table(TableReference table, Scope? outer, bool plain)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         _known.Add(table);
         switch (table)
         {
@@ -322,6 +325,7 @@ internal sealed class AiColumnBinder(
     /// <summary>WHERE: точное равенство допустимо, пока условия связаны только AND.</summary>
     private void Where(BooleanExpression condition, Scope scope, bool equality)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         switch (condition)
         {
             case BooleanParenthesisExpression parenthesis when equality:
@@ -398,6 +402,7 @@ internal sealed class AiColumnBinder(
 
     private IReadOnlyList<SourceColumn> Condition(BooleanExpression condition, Scope scope, string place)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         _known.Add(condition);
         IReadOnlyList<SourceColumn> All(params ScalarExpression?[] items) =>
             items.OfType<ScalarExpression>().SelectMany(e => Expression(e, scope, place)).ToList();
@@ -430,6 +435,7 @@ internal sealed class AiColumnBinder(
     /// <summary>Выражение: все его колонки должны быть обычными.</summary>
     private IReadOnlyList<SourceColumn> Expression(ScalarExpression expression, Scope scope, string place)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         _known.Add(expression);
         IReadOnlyList<SourceColumn> All(IEnumerable<ScalarExpression?> items) =>
             items.OfType<ScalarExpression>().SelectMany(e => Expression(e, scope, place)).ToList();
