@@ -87,6 +87,14 @@ internal sealed class PseudonymKeyStore(string path, AiHistoryStore history)
         }
     }
 
+    /// <summary>Удалить ключ: следующий вызов создаст новый, и прежние псевдонимы перестанут совпадать с новыми.</summary>
+    public void Reset() => history.Write(db =>
+    {
+        File.Delete(path);
+        db.Execute("DELETE FROM settings WHERE name = 'pseudonym_key_id';");
+        return 0;
+    });
+
     /// <returns>null — файла нет.</returns>
     private PseudonymKey? Read()
     {

@@ -40,6 +40,12 @@ public sealed class ExplorerState
     public bool LogsVisible { get; set; }
     public double LogsHeight { get; set; } = DefaultLogsHeight;
 
+    public const double DefaultChatWidth = 440;
+
+    /// <summary>Панель чата с ИИ справа.</summary>
+    public bool ChatVisible { get; set; }
+    public double ChatWidth { get; set; } = DefaultChatWidth;
+
     /// <summary>Не показывать базы, к которым у логина нет доступа (кроме базы самого подключения).</summary>
     public bool HideUnavailableDatabases { get; set; } = true;
 
@@ -107,6 +113,8 @@ public sealed class ExplorerStateStore
             HideSystemObjects = state.HideSystemObjects,
             LogsVisible = state.LogsVisible,
             LogsHeight = double.IsFinite(state.LogsHeight) ? Math.Clamp(state.LogsHeight, 80, 800) : ExplorerState.DefaultLogsHeight,
+            ChatVisible = state.ChatVisible,
+            ChatWidth = double.IsFinite(state.ChatWidth) ? Math.Clamp(state.ChatWidth, 320, 1200) : ExplorerState.DefaultChatWidth,
             HideUnavailableDatabases = state.HideUnavailableDatabases,
             HideDatabaseConnections = state.HideDatabaseConnections,
             HiddenKinds = (state.HiddenKinds ?? new()).Where(Enum.IsDefined).Distinct().ToList(),

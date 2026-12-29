@@ -68,7 +68,16 @@ public sealed record AiCallRecord(
     public AiConfirmAnswer? Confirmation { get; init; }
     public IReadOnlyList<string> ConditionColumns { get; init; } = [];
     public IReadOnlyList<AiCallParameter> Parameters { get; init; } = [];
+    public Guid SessionId { get; init; }
+
+    /// <summary>Программа, которая вызвала инструмент через MCP.</summary>
+    public string? Client { get; init; }
 }
+
+/// <summary>Что показать в окне истории; null — без отбора.</summary>
+/// <param name="Text">Часть SQL, строки поиска, имени инструмента или базы.</param>
+public sealed record AiHistoryFilter(
+    AiCallSource? Source = null, Guid? ConnectionId = null, AiCallStatus? Status = null, string? Text = null, Guid? SessionId = null);
 
 /// <summary>Колонка, в значениях которой нашлись личные данные.</summary>
 public sealed record LearnedColumn(ColumnOrigin Origin, AiColumnCategory Category, PersonalKind Kind, string Rule);
@@ -81,8 +90,9 @@ public sealed class AiHistoryStore : IDisposable
 {
     public const int SchemaVersion = 5;
 
-    /// <summary>Сколько дней хранятся вызовы.</summary>
-    public const int KeepDays = 90;
+    /// <summary>Сколько дней хранятся вызовы и диалоги, если не выбран другой срок.</summary>
+    public const int DefaultKeepDays = 90;
+    public const int MaxKeepDays = 365;
 
     private const int MaxClientText = 100;
 
@@ -329,6 +339,28 @@ public sealed class AiHistoryStore : IDisposable
             Enum.Parse<AiColumnCategory>(r.GetString(2)), r.GetString(3), Enum.Parse<AiConfidence>(r.GetString(4)),
             Enum.Parse<AiColumnAction>(r.GetString(5)), r.GetInt32(6) != 0), ("$id", callId)));
 
+    /// <summary>Сколько дней хранить вызовы и диалоги, от 1 до <see cref="MaxKeepDays"/>. Более короткий срок сразу удаляет лишнее.</summary>
+    public int KeepDays
+    {
+        get => Write(ReadKeepDays);
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 1);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(value, MaxKeepDays);
+            Write(db =>
+            {
+                db.Execute("INSERT INTO settings (name, value) VALUES ('keep_days', $days) ON CONFLICT (name) DO UPDATE SET value = $days;",
+                    ("$days", value.ToString()));
+                DeleteExpired(db);
+                return 0;
+            });
+        }
+    }
+
+    private static int ReadKeepDays(Session db) =>
+        int.TryParse(db.Read("SELECT value FROM settings WHERE name = 'keep_days';", r => r.GetString(0)).FirstOrDefault(), out var days)
+        && days is >= 1 and <= MaxKeepDays ? days : DefaultKeepDays;
+
     /// <summary>Удалить вызовы и диалоги старше <see cref="KeepDays"/> дней. Делается и само при первом обращении к истории.</summary>
     public void DeleteExpired() => Write(db =>
     {
@@ -338,7 +370,7 @@ public sealed class AiHistoryStore : IDisposable
 
     private void DeleteExpired(Session db)
     {
-        var old = _time.GetUtcNow().AddDays(-KeepDays).ToUnixTimeMilliseconds();
+        var old = _time.GetUtcNow().AddDays(-ReadKeepDays(db)).ToUnixTimeMilliseconds();
         db.Execute("""
             DELETE FROM chats WHERE updated_at < $old;
             DELETE FROM calls WHERE started_at < $old;
@@ -379,17 +411,41 @@ public sealed class AiHistoryStore : IDisposable
     internal string Directory => Path.GetDirectoryName(_path)!;
 
     /// <summary>Вызовы одной сессии по порядку.</summary>
-    public IReadOnlyList<AiCallRecord> Calls(Guid sessionId)
+    public IReadOnlyList<AiCallRecord> Calls(Guid sessionId) =>
+        ReadCalls("c.session_id = $id ORDER BY c.number", ("$id", Key(sessionId)));
+
+    /// <summary>Последние вызовы чата и MCP, новые — первыми.</summary>
+    public IReadOnlyList<AiCallRecord> Recent(AiHistoryFilter filter, int limit = 500) => ReadCalls("""
+        ($source IS NULL OR s.source = $source) AND ($connection IS NULL OR c.connection_id = $connection)
+        AND ($status IS NULL OR c.status = $status) AND ($session IS NULL OR c.session_id = $session)
+        ORDER BY c.id DESC
+        """,
+        ("$source", filter.Source?.ToString()), ("$connection", filter.ConnectionId is { } id ? Key(id) : null),
+        ("$status", filter.Status?.ToString()), ("$session", filter.SessionId is { } session ? Key(session) : null))
+        // Не в запросе: LIKE в SQLite различает регистр кириллицы.
+        .Where(c => string.IsNullOrWhiteSpace(filter.Text) || new[] { c.Sql, c.Search, c.Tool, c.Database, c.Client }
+            .Any(t => t?.Contains(filter.Text.Trim(), StringComparison.CurrentCultureIgnoreCase) == true))
+        .Take(limit).ToList();
+
+    /// <summary>Удалить вызовы одной сессии: диалога или запуска сервера MCP.</summary>
+    public void DeleteCalls(Guid sessionId) => Write(db =>
+    {
+        db.Execute("DELETE FROM calls WHERE session_id = $id; DELETE FROM sessions WHERE id = $id;", ("$id", Key(sessionId)));
+        return 0;
+    });
+
+    private List<AiCallRecord> ReadCalls(string condition, params (string Name, object? Value)[] parameters)
     {
         lock (_gate)
         {
-            using var command = Command(Open(), null, """
+            using var command = Command(Open(), null, $"""
                 SELECT c.id, s.source, c.number, c.started_at, c.tool, c.connection_id, c.database_name, c.search_text,
                        c.sql_text, c.sql_length, c.status, c.row_count, c.truncated, c.duration_ms, c.error_number, c.policy_version,
-                       c.code, c.limit_name, c.remaining_queries, c.confirmation, c.condition_columns, c.parameters
+                       c.code, c.limit_name, c.remaining_queries, c.confirmation, c.condition_columns, c.parameters,
+                       c.session_id, s.client_name
                 FROM calls AS c JOIN sessions AS s ON s.id = c.session_id
-                WHERE c.session_id = $id ORDER BY c.number;
-                """, ("$id", Key(sessionId)));
+                WHERE {condition};
+                """, parameters);
             using var r = command.ExecuteReader();
             var result = new List<AiCallRecord>();
             while (r.Read())
@@ -408,7 +464,9 @@ public sealed class AiHistoryStore : IDisposable
                     RemainingQueries = Number(18),
                     Confirmation = Text(19) is { } answer ? Enum.Parse<AiConfirmAnswer>(answer) : null,
                     ConditionColumns = Text(20) is { } names ? JsonSerializer.Deserialize<List<string>>(names, Json)! : [],
-                    Parameters = Text(21) is { } list ? JsonSerializer.Deserialize<List<AiCallParameter>>(list, Json)! : []
+                    Parameters = Text(21) is { } list ? JsonSerializer.Deserialize<List<AiCallParameter>>(list, Json)! : [],
+                    SessionId = Guid.Parse(r.GetString(22)),
+                    Client = Text(23)
                 });
             }
 

@@ -67,6 +67,13 @@ public sealed class AiRateLimitStore
             return Math.Max(0, limits.MaxSessionBytes - _history.Write(db => Usage(db, context).Bytes));
     }
 
+    /// <summary>Сколько запросов SQL осталось в этой сессии.</summary>
+    public int RemainingQueries(AiCallContext context, AiLimits limits)
+    {
+        lock (_gate)
+            return Math.Max(0, limits.MaxSqlQueriesPerSession - _history.Write(db => Usage(db, context).Queries));
+    }
+
     /// <returns>false — ответ не помещается в остаток, отдавать его нельзя.</returns>
     public bool TryAddBytes(AiCallContext context, long size, AiLimits limits)
     {

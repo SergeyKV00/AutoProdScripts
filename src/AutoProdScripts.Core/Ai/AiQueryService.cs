@@ -353,5 +353,16 @@ public sealed partial class AiQueryService : IAiQueryService, IDisposable
             return new LocalPseudonymProvider(_key ??= _keys.Open());
     }
 
+    /// <summary>Сменить ключ псевдонимов. Запущенный сервер MCP перейдёт на новый ключ после своего перезапуска.</summary>
+    /// <exception cref="IOException">Файл ключа занят или недоступен: прежний ключ остаётся.</exception>
+    public void ResetPseudonyms()
+    {
+        lock (_gate)
+        {
+            _keys.Reset();
+            _key = null;
+        }
+    }
+
     private static string NameOf(ColumnOrigin column) => $"{column.Database}.{column.Schema}.{column.Table}.{column.Column}";
 }

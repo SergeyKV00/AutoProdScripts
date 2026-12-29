@@ -4,12 +4,17 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 namespace AutoProdScripts.Core.Ai;
 
 /// <summary>Свой текст по номеру ошибки: сообщение сервера может содержать адрес, имя входа и данные.</summary>
-internal static partial class AiErrorText
+public static partial class AiErrorText
 {
     [GeneratedRegex("""['"«](?<name>[^'"«»]+)['"»]""")]
     private static partial Regex Quoted();
 
-    public static string Describe(int number, int? line = null, string? name = null)
+    /// <summary>Описание ошибки запроса, которое можно передать модели: ни адреса, ни данных из сообщения сервера.</summary>
+    /// <param name="number">null — ошибка не от SQL Server.</param>
+    public static string Safe(int? number, int? line, string? message, string sql) =>
+        number is { } value ? Describe(value, line, Name(value, message, sql)) : "Запрос не выполнен.";
+
+    internal static string Describe(int number, int? line = null, string? name = null)
     {
         var text = number switch
         {
@@ -45,7 +50,7 @@ internal static partial class AiErrorText
     /// Имя из сообщения об ошибке — только для ошибок об именах, и только если оно есть в самом запросе как имя,
     /// а не как значение, и не похоже на личные данные.
     /// </summary>
-    public static string? Name(int number, string? message, string sql)
+    internal static string? Name(int number, string? message, string sql)
     {
         if (number is not (102 or 156 or 207 or 208 or 209 or 4104 or 8120) || message is null)
             return null;
