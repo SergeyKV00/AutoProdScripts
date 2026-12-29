@@ -17,7 +17,7 @@ public sealed class ChatPeople : ICollectionFixture<AiPeopleDatabases>;
 /// <summary>Весь путь диалога: подставная модель, настоящие проверки, LocalDB с выдуманными людьми.</summary>
 [Collection(nameof(ChatPeople))]
 [SupportedOSPlatform("windows")]
-public sealed class ChatTests : IAsyncDisposable
+public sealed class ChatTests : IAsyncLifetime
 {
     private const string Key = "vydumannyi-klyuch-0001";
     private const string ByIin = "SELECT Code, City, FullName FROM dbo.Patient WHERE Iin = @Iin";
@@ -60,7 +60,10 @@ public sealed class ChatTests : IAsyncDisposable
         _server.Reply = r => _script.Count > 0 ? _script.Dequeue()(r) : FakeAnswers.For(r, "Ответ");
     }
 
-    public async ValueTask DisposeAsync()
+    // xunit 2 не вызывает IAsyncDisposable у классов тестов.
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
         await _server.DisposeAsync();
         _queries.Dispose();

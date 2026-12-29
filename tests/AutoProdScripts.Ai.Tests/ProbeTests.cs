@@ -6,7 +6,7 @@ using AutoProdScripts.Ai.Providers;
 namespace AutoProdScripts.Ai.Tests;
 
 /// <summary>Подставные модели: одна честная и несколько с типичными поломками.</summary>
-public sealed partial class ProbeTests : IAsyncDisposable
+public sealed partial class ProbeTests : IAsyncLifetime
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "aps-ai-" + Guid.NewGuid().ToString("N"));
     private readonly FakeServer _server = new();
@@ -21,7 +21,10 @@ public sealed partial class ProbeTests : IAsyncDisposable
         _store.GiveConsent(_profile.Id);
     }
 
-    public async ValueTask DisposeAsync()
+    // xunit 2 не вызывает IAsyncDisposable у классов тестов.
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
         await _server.DisposeAsync();
         Directory.Delete(_directory, recursive: true);

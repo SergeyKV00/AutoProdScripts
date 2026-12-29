@@ -14,7 +14,7 @@ internal sealed class MemorySecrets : ISecretStore
     public void Delete(string key) => Items.Remove(key);
 }
 
-public sealed class ProviderTests : IAsyncDisposable
+public sealed class ProviderTests : IAsyncLifetime
 {
     private const string Key = "vydumannyi-klyuch-0001";
     private const string HeaderValue = "vydumannoe-znachenie-7";
@@ -30,7 +30,10 @@ public sealed class ProviderTests : IAsyncDisposable
     private string FilePath => Path.Combine(_directory, "ai-providers.json");
     private ChatProviderStore Open() => new(FilePath, _secrets);
 
-    public async ValueTask DisposeAsync()
+    // xunit 2 не вызывает IAsyncDisposable у классов тестов.
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
         await _server.DisposeAsync();
         if (Directory.Exists(_directory))
