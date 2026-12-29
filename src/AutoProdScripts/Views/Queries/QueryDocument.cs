@@ -67,6 +67,9 @@ internal sealed class QueryDocument
     /// <summary>База вкладки для подключения к кластеру. Пусто — база самого подключения.</summary>
     public string Database { get; set; } = string.Empty;
 
+    /// <summary>Неудачный запуск для «Исправить с ИИ»: что выполнялось и безопасное описание ошибки. Только в памяти.</summary>
+    public (string Sql, string Text)? Failure { get; set; }
+
     public CancellationTokenSource? Running { get; set; }
 
     public bool IsRunning => Running is not null;

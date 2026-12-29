@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:queries="clr-namespace:AutoProdScripts.Views.Queries"
         xmlns:views="clr-namespace:AutoProdScripts.Views"
+        xmlns:assistant="clr-namespace:AutoProdScripts.Views.Assistant"
         Closing="Window_Closing"
         Title="AutoProdScripts — Настройка"
         Height="820" Width="1080"
@@ -364,6 +365,19 @@
       </TabItem>
       <TabItem x:Name="RegionsTab" Header="Регионы">
         <queries:RegionsEditor x:Name="DatabaseRegions"/>
+      </TabItem>
+    </TabControl>
+      </TabItem>
+      <TabItem x:Name="AssistantMainTab" Header="ИИ">
+    <TabControl Margin="0,8,0,0">
+      <TabItem Header="Модели">
+        <assistant:AiProvidersEditor x:Name="AiProviders" Margin="0,12,0,0"/>
+      </TabItem>
+      <TabItem Header="Доступ к базам">
+        <assistant:AiAccessEditor x:Name="AiAccess" Margin="0,12,0,0"/>
+      </TabItem>
+      <TabItem Header="История и приватность">
+        <assistant:AiPrivacyEditor x:Name="AiPrivacy" Margin="0,12,0,0"/>
       </TabItem>
     </TabControl>
       </TabItem>

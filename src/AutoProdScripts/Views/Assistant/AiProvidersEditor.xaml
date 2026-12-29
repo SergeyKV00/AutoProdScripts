@@ -1,0 +1,85 @@
+<UserControl x:Class="AutoProdScripts.Views.Assistant.AiProvidersEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <DockPanel>
+    <Border x:Name="BrokenPanel" DockPanel.Dock="Top" Visibility="Collapsed" Padding="12" Margin="0,0,0,10" CornerRadius="6" BorderThickness="1"
+            Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource DangerBrush}">
+      <StackPanel>
+        <TextBlock x:Name="BrokenText" TextWrapping="Wrap" Foreground="{DynamicResource FgBrush}"/>
+        <Button Content="Отложить файл и начать список заново" Click="SetAside_Click" HorizontalAlignment="Left" Margin="0,8,0,0"
+                Style="{StaticResource SecondaryButton}"/>
+      </StackPanel>
+    </Border>
+    <Grid x:Name="Body">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="230"/>
+        <ColumnDefinition Width="16"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <DockPanel>
+        <Button x:Name="AddButton" DockPanel.Dock="Bottom" Content="Добавить ▾" Click="Add_Click" Margin="0,8,0,0"/>
+        <ListBox x:Name="List" SelectionChanged="List_SelectionChanged" AutomationProperties.Name="Подключения к моделям"/>
+      </DockPanel>
+
+      <TextBlock x:Name="EmptyText" Grid.Column="2" TextWrapping="Wrap" Foreground="{DynamicResource FgMutedBrush}"
+                 Text="Добавьте подключение к модели. Облачному сервису нужен ключ, который вы получаете на его сайте; Ollama работает на этом компьютере без ключа. Пока подключений нет, приложение никуда не обращается."/>
+
+      <ScrollViewer x:Name="Form" Grid.Column="2" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="0,0,12,0">
+          <Label Content="Название"/>
+          <TextBox x:Name="NameBox" AutomationProperties.Name="Название подключения"/>
+          <Label Content="Адрес" Margin="0,8,0,0"/>
+          <TextBox x:Name="AddressBox" AutomationProperties.Name="Адрес"/>
+          <TextBlock x:Name="AddressHint" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource FgMutedBrush}"
+                     Text="Только https; http — лишь для этого компьютера. После смены адреса ключ нужно ввести заново, а согласие на отправку дать ещё раз."/>
+          <Label Content="Протокол" Margin="0,8,0,0"/>
+          <ComboBox x:Name="ApiBox" HorizontalAlignment="Left" Width="260" AutomationProperties.Name="Протокол"/>
+
+          <Label Content="Ключ" Margin="0,8,0,0"/>
+          <DockPanel>
+            <Button x:Name="DeleteKeyButton" DockPanel.Dock="Right" Content="Удалить ключ и заголовки" Click="DeleteKey_Click" Margin="8,0,0,0"
+                    Style="{StaticResource SecondaryButton}"/>
+            <PasswordBox x:Name="KeyBox" AutomationProperties.Name="Ключ"/>
+          </DockPanel>
+          <TextBlock x:Name="KeyHint" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource FgMutedBrush}"/>
+
+          <Label Content="Модель" Margin="0,8,0,0"/>
+          <DockPanel>
+            <Button x:Name="ModelsButton" DockPanel.Dock="Right" Content="Загрузить список" Click="Models_Click" Margin="8,0,0,0"
+                    Style="{StaticResource SecondaryButton}" ToolTip="Спросить у сервера список моделей. Токены не тратятся"/>
+            <ComboBox x:Name="ModelBox" IsEditable="True" IsTextSearchEnabled="False" AutomationProperties.Name="Модель"/>
+          </DockPanel>
+
+          <Expander Header="Дополнительно" Margin="0,12,0,0" Foreground="{DynamicResource FgBrush}">
+            <StackPanel>
+              <Label Content="Размер контекста, токенов"/>
+              <TextBox x:Name="ContextBox" HorizontalAlignment="Left" Width="160" AutomationProperties.Name="Размер контекста"/>
+              <TextBlock TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource FgMutedBrush}"
+                         Text="Сколько текста модель удерживает за раз. Пусто — 32 000. Для Ollama укажите то же число, что в её настройке num_ctx: иначе она молча отрежет начало разговора."/>
+              <Label Content="Дополнительные заголовки" Margin="0,8,0,0"/>
+              <TextBox x:Name="HeadersBox" AcceptsReturn="True" MinHeight="48" FontFamily="Consolas" AutomationProperties.Name="Дополнительные заголовки"/>
+              <TextBlock x:Name="HeadersHint" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource FgMutedBrush}"/>
+              <Label Content="Параметры запроса (JSON)" Margin="0,8,0,0"/>
+              <TextBox x:Name="ParametersBox" AcceptsReturn="True" MinHeight="70" FontFamily="Consolas" AutomationProperties.Name="Параметры запроса"/>
+              <TextBlock TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource FgMutedBrush}"
+                         Text="Например { &quot;temperature&quot;: 0.2 }. Хранятся открыто: ключи сюда не записывайте."/>
+            </StackPanel>
+          </Expander>
+
+          <WrapPanel Margin="0,16,0,0">
+            <Button x:Name="SaveButton" Content="Сохранить подключение" Click="Save_Click" Margin="0,0,8,6"/>
+            <Button x:Name="TestButton" Content="Проверить соединение" Click="Test_Click" Margin="0,0,8,6" Style="{StaticResource SecondaryButton}"
+                    ToolTip="Запросить список моделей. Токены не тратятся"/>
+            <Button x:Name="ProbeButton" Content="Проверить возможности модели…" Click="Probe_Click" Margin="0,0,8,6" Style="{StaticResource SecondaryButton}"/>
+            <Button x:Name="CancelButton" Content="■ Остановить" Click="Cancel_Click" Margin="0,0,8,6" Visibility="Collapsed" Style="{StaticResource StopButton}"/>
+            <Button x:Name="DeleteButton" Content="Удалить" Click="Delete_Click" Margin="0,0,0,6" Style="{StaticResource SecondaryButton}"/>
+          </WrapPanel>
+          <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource FgInfoBrush}"/>
+
+          <TextBlock x:Name="ChecksTitle" FontWeight="SemiBold" Margin="0,14,0,4" TextWrapping="Wrap" Foreground="{DynamicResource FgBrush}"/>
+          <Grid x:Name="ChecksGrid"/>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </DockPanel>
+</UserControl>

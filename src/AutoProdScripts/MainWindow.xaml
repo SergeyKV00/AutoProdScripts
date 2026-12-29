@@ -110,6 +110,8 @@
         </MenuItem>
         <MenuItem x:Name="QueriesLogsItem" Header="Панель логов" IsCheckable="True" InputGestureText="Ctrl+J"
                   Click="QueriesLogs_Click" Visibility="Collapsed"/>
+        <MenuItem x:Name="QueriesAssistantItem" Header="Панель ИИ" IsCheckable="True" InputGestureText="Ctrl+Shift+J"
+                  Click="QueriesAssistant_Click" Visibility="Collapsed"/>
       </MenuItem>
       <MenuItem Header="Настройки" Click="Settings_Click"/>
     </Menu>

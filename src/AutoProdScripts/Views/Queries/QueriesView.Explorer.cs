@@ -34,6 +34,7 @@ public partial class QueriesView
 
         LayoutExplorer();
         InitializeLogs();
+        InitializeAssistant();
 
         App.Connections.Changed += () => _databaseLists.Clear();
         Editor.PreviewKeyDown += (_, e) =>
@@ -490,6 +491,7 @@ public partial class QueriesView
         var reveal = new MenuItem { Header = "Показать в Explorer", InputGestureText = "F12" };
         reveal.Click += (_, _) => _ = ShowInExplorerAsync();
         menu.Items.Add(reveal);
+        AddAssistantItems(menu);
         return menu;
     }
 

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using AutoProdScripts.Editors;
+using AutoProdScripts.Core.Ai;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Execution;
 using AutoProdScripts.Core.Sql;
@@ -39,6 +40,8 @@ public partial class QueriesView : UserControl
             // Начали править — вкладка больше не временная.
             if (_active.IsModified)
                 Keep(_active);
+            // Текст изменился — ошибка прошлого запуска уже не о нём.
+            _active.Failure = null;
             UpdateHeader();
             RefreshChrome(_active);
             ScheduleSessionSave();
@@ -413,6 +416,7 @@ public partial class QueriesView : UserControl
         SetBusy(doc, source);
         results.Clear();
         results.StartProgress(selection ? "Выполняется выделенный фрагмент…" : "Выполняется…");
+        doc.Failure = null;
         try
         {
             var request = new QueryRequest
@@ -433,6 +437,8 @@ public partial class QueriesView : UserControl
             QueryLog.Info($"Запрос: подключение «{profile.Name}».");
             var result = await Task.Run(() => QueryRunner.RunAsync(request, source.Token));
             ShowResult(results, result, selection);
+            if (result.Error is not null)
+                doc.Failure = (sql, AiErrorText.Safe(result.ErrorNumber, result.ErrorLine, result.Error, sql));
             if (result.Database is { } database)
                 FollowUse(doc, profile.Id, database);
             if (scriptId is { } id)

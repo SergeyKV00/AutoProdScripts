@@ -1,0 +1,73 @@
+<UserControl x:Class="AutoProdScripts.Views.Assistant.AiAccessEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <DockPanel>
+    <Border x:Name="BrokenPanel" DockPanel.Dock="Top" Visibility="Collapsed" Padding="12" Margin="0,0,0,10" CornerRadius="6" BorderThickness="1"
+            Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource DangerBrush}">
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource FgBrush}"
+                 Text="Файл с разрешениями ИИ не читается, поэтому доступ закрыт полностью. Если сохранить разрешения заново, прежний файл останется рядом с пометкой broken."/>
+    </Border>
+    <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,10" Foreground="{DynamicResource FgMutedBrush}"
+               Text="Пока подключение не отмечено, ИИ о нём не знает. Разрешения действуют и для чата, и для сервера MCP. ИИ может только читать, а личные данные в ответах заменяются псевдонимами."/>
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+      <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="Сохранить доступ" Click="Save_Click" Margin="8,0,0,0" VerticalAlignment="Top"/>
+      <TextBlock x:Name="StatusText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource FgInfoBrush}"/>
+    </DockPanel>
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="280"/>
+        <ColumnDefinition Width="16"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <ListBox x:Name="List" SelectionChanged="List_SelectionChanged" AutomationProperties.Name="Подключения к базам"/>
+      <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="0,0,12,0">
+          <TextBlock x:Name="EmptyText" TextWrapping="Wrap" Foreground="{DynamicResource FgMutedBrush}"
+                     Text="Подключений к базам нет. Добавьте их на вкладке «Запросы → Подключения к базам»."/>
+          <StackPanel x:Name="RulePanel">
+            <TextBlock x:Name="RuleTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource FgBrush}"/>
+            <TextBlock x:Name="MovedText" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource WarnBrush}"
+                       Text="Адрес этого подключения изменился, и прежнее разрешение не действует. Отметьте «Разрешить ИИ» снова, если доверяете новому адресу."/>
+            <CheckBox x:Name="AllowBox" Content="Разрешить ИИ" Click="Rule_Changed" FontWeight="SemiBold" Margin="0,10,0,0" Foreground="{DynamicResource FgBrush}"/>
+            <TextBlock TextWrapping="Wrap" Margin="20,4,0,0" Foreground="{DynamicResource FgMutedBrush}"
+                       Text="Модель увидит название подключения, отмеченные базы, имена таблиц и колонок и сможет предлагать SELECT."/>
+            <StackPanel x:Name="OptionsPanel">
+              <Border x:Name="RightsPanel" Visibility="Collapsed" Padding="10" Margin="0,10,0,0" CornerRadius="6" BorderThickness="1"
+                      Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource WarnBrush}">
+                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource WarnBrush}"
+                           Text="У этого логина есть права на изменение данных. Приложение пропускает от ИИ только SELECT, но надёжнее завести для ИИ отдельное подключение с логином, который умеет только читать."/>
+              </Border>
+              <DockPanel Margin="0,12,0,0">
+                <Button x:Name="DatabasesButton" DockPanel.Dock="Right" Content="Получить список и проверить права" Click="Databases_Click" Margin="8,0,0,0"
+                        Style="{StaticResource SecondaryButton}" ToolTip="Подключиться к серверу, прочитать имена баз и права логина"/>
+                <TextBlock Text="Базы" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource FgBrush}"/>
+              </DockPanel>
+              <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" Margin="0,6,0,0">
+                <StackPanel x:Name="DatabasesPanel"/>
+              </ScrollViewer>
+              <DockPanel Margin="0,6,0,0">
+                <Button DockPanel.Dock="Right" Content="Добавить базу" Click="AddDatabase_Click" Margin="8,0,0,0" Style="{StaticResource SecondaryButton}"/>
+                <TextBox x:Name="DatabaseBox" AutomationProperties.Name="Имя базы"/>
+              </DockPanel>
+              <CheckBox x:Name="DefinitionsBox" Content="Разрешить тексты процедур, функций и представлений" Click="Rule_Changed" Margin="0,14,0,0"
+                        Foreground="{DynamicResource FgBrush}"/>
+              <TextBlock TextWrapping="Wrap" Margin="20,4,0,0" Foreground="{DynamicResource FgMutedBrush}"
+                         Text="Модель сможет читать их код без комментариев и значений. Логика ваших процедур уйдёт поставщику модели."/>
+              <CheckBox x:Name="SilentBox" Content="Выполнять запросы ИИ без подтверждения" Click="Silent_Click" Margin="0,14,0,0"
+                        Foreground="{DynamicResource FgBrush}"/>
+              <TextBlock TextWrapping="Wrap" Margin="20,4,0,0" Foreground="{DynamicResource WarnBrush}"
+                         Text="SELECT от модели выполнятся сразу, без показа текста. Тяжёлый запрос может нагрузить сервер. Точный поиск по личной колонке всё равно спросит."/>
+            </StackPanel>
+          </StackPanel>
+          <Expander x:Name="LimitsExpander" Header="Пределы для ИИ (общие для всех подключений)" Margin="0,18,0,0" Foreground="{DynamicResource FgBrush}">
+            <StackPanel>
+              <TextBlock TextWrapping="Wrap" Margin="0,4,0,4" Foreground="{DynamicResource FgMutedBrush}"
+                         Text="Меньше — меньше нагрузка на сервер и расход токенов, но ответы чаще будут неполными."/>
+              <Grid x:Name="LimitsGrid"/>
+            </StackPanel>
+          </Expander>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </DockPanel>
+</UserControl>

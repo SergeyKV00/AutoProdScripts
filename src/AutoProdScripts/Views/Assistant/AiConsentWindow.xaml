@@ -1,0 +1,27 @@
+<Window x:Class="AutoProdScripts.Views.Assistant.AiConsentWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Отправка сообщений модели"
+        Width="600" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource FgBrush}">
+  <StackPanel Margin="20">
+    <TextBlock x:Name="TitleText" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <TextBlock x:Name="AddressText" Margin="0,6,0,0" TextWrapping="Wrap" FontFamily="Consolas" Foreground="{DynamicResource FgInfoBrush}"/>
+    <TextBlock Text="Уйдёт" Margin="0,16,0,4" FontWeight="SemiBold" Foreground="{DynamicResource WarnBrush}"/>
+    <TextBlock TextWrapping="Wrap" LineHeight="20"
+               Text="• ваши сообщения и история диалога, где найденные личные данные заменены метками&#x0a;• SQL, который вы приложите&#x0a;• если включите доступ к базе: имена подключения, базы, таблиц и колонок, тексты объектов (когда разрешены) и обезличенные ответы на запросы"/>
+    <TextBlock Text="Не уйдёт" Margin="0,16,0,4" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}"/>
+    <TextBlock TextWrapping="Wrap" LineHeight="20"
+               Text="• найденные ИИН, телефоны, почта и номера карт&#x0a;• пароли, ключи и строки подключения: сообщение с ними не отправляется&#x0a;• адреса серверов и логины баз&#x0a;• результаты запросов, которые вы выполняете сами"/>
+    <Border Margin="0,16,0,0" Padding="12" CornerRadius="6" BorderThickness="1" Background="{DynamicResource PanelAltBrush}"
+            BorderBrush="{DynamicResource BorderBrush}">
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource FgMutedBrush}"
+                 Text="Фильтр узнаёт личные данные по виду и словам рядом. Фамилию без контекста он может пропустить: проверяйте текст кнопкой «Что уйдёт?». Как хранит сообщения сам сервис, решает он: посмотрите его условия."/>
+    </Border>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+      <Button Content="Согласен, отправлять" Click="Accept_Click" Width="190" Margin="0,0,8,0" Style="{StaticResource SecondaryButton}"/>
+      <Button x:Name="CancelButton" Content="Не отправлять" IsCancel="True" IsDefault="True" Width="140" Margin="0"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

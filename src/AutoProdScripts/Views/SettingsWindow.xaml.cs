@@ -30,7 +30,7 @@ public partial class SettingsWindow : Window
     public string? ResultPat { get; private set; }
 
     /// <param name="openQueries">Окно открыто из раздела «Запросы»: сразу показываем его настройки.</param>
-    public SettingsWindow(bool openMicrosoftLogin = false, bool openAutoPrTab = false, bool openQueries = false)
+    public SettingsWindow(bool openMicrosoftLogin = false, bool openAutoPrTab = false, bool openQueries = false, bool openAssistant = false)
     {
         _openQueries = openQueries;
         _openMicrosoftLogin = openMicrosoftLogin;
@@ -40,6 +40,9 @@ public partial class SettingsWindow : Window
         Wizard.CollectAliases = CompletionEditor.Collect;
         Wizard.Imported += AfterImport;
         Loaded += async (_, _) => await LoadAsync();
+        LoadAssistant();
+        if (openAssistant)
+            Loaded += (_, _) => SettingsTabs.SelectedItem = AssistantMainTab;
     }
 
     private async Task LoadAsync()
@@ -463,7 +466,15 @@ public partial class SettingsWindow : Window
     }
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e) =>
-        e.Cancel = !DatabaseConnections.ConfirmDiscard() || !DatabaseRegions.ConfirmDiscard();
+        e.Cancel = !DatabaseConnections.ConfirmDiscard() || !DatabaseRegions.ConfirmDiscard()
+                   || !AiProviders.ConfirmDiscard() || !AiAccess.ConfirmDiscard();
+
+    private void LoadAssistant()
+    {
+        AiProviders.Load(App.Assistant);
+        AiAccess.Load(App.Assistant, App.Connections.GetAll());
+        AiPrivacy.Load(App.Assistant, System.IO.File.Exists(System.IO.Path.Combine(Services.AppPaths.Local, "ai-history.db")));
+    }
 
     private void RepositoryTabs_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {

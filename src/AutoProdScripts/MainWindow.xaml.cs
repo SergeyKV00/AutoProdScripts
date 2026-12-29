@@ -56,6 +56,7 @@ public partial class MainWindow : Window
         EditorZoom.Attach(SqlEditor);
         Loaded += async (_, _) => await OnLoadedAsync();
         PreviewKeyDown += MainWindow_PreviewKeyDown;
+        Queries.AssistantSettingsRequested += () => ShowSettingsDialog(openAssistant: true);
     }
 
     private void ApplySqlHighlighting() =>
@@ -180,7 +181,7 @@ public partial class MainWindow : Window
         var query = queries ? Visibility.Visible : Visibility.Collapsed;
         foreach (var item in new[] { RepoSaveItem, RepoQuickAddItem, RepoMappingItem, GitMenu, PrMenu })
             item.Visibility = repo;
-        foreach (var item in new[] { QueriesNewItem, QueriesOpenItem, QueriesSaveItem, QueriesCloseItem, QueriesConnectionsItem, QueriesExplorerItem, QueriesLogsItem })
+        foreach (var item in new[] { QueriesNewItem, QueriesOpenItem, QueriesSaveItem, QueriesCloseItem, QueriesConnectionsItem, QueriesExplorerItem, QueriesLogsItem, QueriesAssistantItem })
             item.Visibility = query;
         UpdateRepoState();
         if (queries)
@@ -215,9 +216,15 @@ public partial class MainWindow : Window
     private void QueriesConnections_Click(object sender, RoutedEventArgs e) => Queries.ShowConnections();
 
     // Панель скрывают и крестиком, и Ctrl+J: галочку сверяем при открытии меню.
-    private void ViewMenu_SubmenuOpened(object sender, RoutedEventArgs e) => QueriesLogsItem.IsChecked = Queries.LogsVisible;
+    private void ViewMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        QueriesLogsItem.IsChecked = Queries.LogsVisible;
+        QueriesAssistantItem.IsChecked = Queries.AssistantVisible;
+    }
 
     private void QueriesLogs_Click(object sender, RoutedEventArgs e) => Queries.ToggleLogs();
+
+    private void QueriesAssistant_Click(object sender, RoutedEventArgs e) => Queries.ToggleAssistant();
 
     private void QueriesExplorer_SubmenuOpened(object sender, RoutedEventArgs e)
     {
@@ -263,6 +270,11 @@ public partial class MainWindow : Window
             {
                 e.Handled = true;
                 Queries.CycleTab(back: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+            }
+            else if (e.Key == Key.J && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                e.Handled = true;
+                Queries.ToggleAssistant();
             }
             else if (e.Key == Key.J && Keyboard.Modifiers == ModifierKeys.Control)
             {
@@ -321,9 +333,9 @@ public partial class MainWindow : Window
         await InitializeWorkspaceAsync();
     }
 
-    private bool ShowSettingsDialog(bool openMicrosoftLogin = false, bool openAutoPrTab = false)
+    private bool ShowSettingsDialog(bool openMicrosoftLogin = false, bool openAutoPrTab = false, bool openAssistant = false)
     {
-        var dlg = new SettingsWindow(openMicrosoftLogin, openAutoPrTab, openQueries: InQueries) { Owner = this };
+        var dlg = new SettingsWindow(openMicrosoftLogin, openAutoPrTab, openQueries: InQueries, openAssistant: openAssistant) { Owner = this };
         if (dlg.ShowDialog() != true || dlg.ResultSettings is null)
             return false;
 

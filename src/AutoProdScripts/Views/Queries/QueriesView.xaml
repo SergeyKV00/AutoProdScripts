@@ -3,12 +3,15 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:editors="clr-namespace:AutoProdScripts.Editors"
              xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
-             xmlns:queries="clr-namespace:AutoProdScripts.Views.Queries">
-  <Grid Background="{DynamicResource BgBrush}">
+             xmlns:queries="clr-namespace:AutoProdScripts.Views.Queries"
+             xmlns:assistant="clr-namespace:AutoProdScripts.Views.Assistant">
+  <Grid x:Name="RootGrid" Background="{DynamicResource BgBrush}">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="280" MinWidth="200"/>
       <ColumnDefinition Width="6"/>
       <ColumnDefinition Width="*"/>
+      <ColumnDefinition Width="0"/>
+      <ColumnDefinition Width="0"/>
     </Grid.ColumnDefinitions>
 
     <!-- Explorer на всю высоту: три независимые сворачиваемые секции (видимость — Вид → Explorer). -->
@@ -297,5 +300,10 @@
       </Grid>
     </DockPanel>
     </Grid>
+
+    <!-- Чат с ИИ справа на всю высоту (QueriesView.Assistant). -->
+    <GridSplitter x:Name="AssistantSplitter" Grid.Column="3" Width="6" HorizontalAlignment="Stretch" Visibility="Collapsed"
+                  ResizeDirection="Columns" Background="{DynamicResource BorderBrush}" DragCompleted="AssistantSplitter_DragCompleted"/>
+    <assistant:AiChatPanel x:Name="Assistant" Grid.Column="4" Visibility="Collapsed"/>
   </Grid>
 </UserControl>
