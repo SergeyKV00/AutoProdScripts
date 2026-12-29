@@ -48,6 +48,20 @@ public sealed class AppSettingsService
         }
     }
 
+    /// <summary>Только тема, без создания папки и чтения остального: для окна подтверждения.</summary>
+    public string? ReadTheme()
+    {
+        try
+        {
+            using var file = JsonDocument.Parse(File.ReadAllText(_settingsPath));
+            return file.RootElement.TryGetProperty(nameof(AppSettings.Theme), out var theme) ? theme.GetString() : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     public void Save(AppSettings settings)
     {
         Directory.CreateDirectory(_settingsDir);

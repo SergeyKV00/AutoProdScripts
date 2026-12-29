@@ -1,0 +1,53 @@
+<Window x:Class="AutoProdScripts.Views.AiConfirmWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
+        Title="Запрос ИИ к базе данных"
+        Height="620" Width="760"
+        MinHeight="460" MinWidth="560"
+        WindowStartupLocation="CenterScreen"
+        Topmost="True"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource FgBrush}"
+        ResizeMode="CanResizeWithGrip">
+  <DockPanel Margin="16">
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+      <TextBlock x:Name="CountdownText" VerticalAlignment="Center" Foreground="{DynamicResource FgMutedBrush}"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Content="Выполнить один раз" Click="Allow_Click" Width="170" Margin="0,0,8,0" Style="{StaticResource SecondaryButton}"/>
+        <!-- По умолчанию — отказ: случайный Enter ничего не разрешит. -->
+        <Button x:Name="DenyButton" Content="Отклонить" Click="Deny_Click" Width="120" IsDefault="True" IsCancel="True"/>
+      </StackPanel>
+    </DockPanel>
+
+    <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="ИИ просит выполнить запрос" FontSize="16" FontWeight="SemiBold"/>
+      <TextBlock x:Name="TargetText" Margin="0,8,0,0" TextWrapping="Wrap"/>
+      <Border x:Name="EqualityPanel" Visibility="Collapsed" Margin="0,12,0,0" Padding="12"
+              Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource WarnBrush}"
+              BorderThickness="1" CornerRadius="6">
+        <TextBlock x:Name="EqualityText" TextWrapping="Wrap" Foreground="{DynamicResource WarnBrush}"/>
+      </Border>
+    </StackPanel>
+
+    <StackPanel DockPanel.Dock="Bottom">
+      <StackPanel x:Name="ParametersPanel" Visibility="Collapsed" Margin="0,12,0,0">
+        <TextBlock Text="Параметры" FontWeight="SemiBold"/>
+        <TextBox x:Name="ParametersBox" IsReadOnly="True" Margin="0,4,0,0" MaxHeight="110" TextWrapping="Wrap"
+                 FontFamily="Consolas" VerticalScrollBarVisibility="Auto"/>
+      </StackPanel>
+      <StackPanel x:Name="ColumnsPanel" Visibility="Collapsed" Margin="0,12,0,0">
+        <TextBlock Text="Защищённые колонки (в ответе будут скрыты или заменены псевдонимами)" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBox x:Name="ColumnsBox" IsReadOnly="True" Margin="0,4,0,0" MaxHeight="90" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto"/>
+      </StackPanel>
+    </StackPanel>
+
+    <Border Margin="0,12,0,0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource InputBrush}">
+      <avalonEdit:TextEditor x:Name="SqlBox" IsReadOnly="True" WordWrap="True" ShowLineNumbers="True" Padding="6"
+                             FontFamily="Consolas" Background="{DynamicResource InputBrush}" Foreground="{DynamicResource FgBrush}"
+                             LineNumbersForeground="{DynamicResource LineNumbersBrush}"
+                             HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"/>
+    </Border>
+  </DockPanel>
+</Window>

@@ -1,4 +1,5 @@
 using System.Windows;
+using AutoProdScripts.Core.Ai;
 using AutoProdScripts.Core.Completion;
 using AutoProdScripts.Core.Connections;
 using AutoProdScripts.Core.Library;
@@ -8,13 +9,17 @@ using AutoProdScripts.Editors;
 using AutoProdScripts.Services.Logging;
 using AutoProdScripts.Services.Settings;
 using AutoProdScripts.Themes;
+using AutoProdScripts.Views;
 
 namespace AutoProdScripts;
 
 public partial class App : Application
 {
     public static AppSettingsService Settings { get; } = new();
-    public static AppLogService Log { get; } = new();
+    private static readonly Lazy<AppLogService> LazyLog = new(() => new AppLogService());
+
+    // Создаётся при первом обращении: окну подтверждения лог не нужен.
+    public static AppLogService Log => LazyLog.Value;
 
     private static ConnectionStore? _connections;
     private static ScriptLibrary? _library;
@@ -54,6 +59,13 @@ public partial class App : Application
             FrameworkElement.LoadedEvent,
             new RoutedEventHandler(OnWindowLoaded));
         base.OnStartup(e);
+        if (e.Args.Contains(AiConfirmProtocol.Argument))
+        {
+            Confirm();
+            return;
+        }
+
+        StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
         Settings.Load();
         ThemeService.Apply(ThemeService.Parse(Settings.Current.Theme));
         EditorZoom.Load();
@@ -61,9 +73,41 @@ public partial class App : Application
         Log.Info("Приложение запущено.");
     }
 
+    /// <summary>
+    /// Только вопрос о запросе ИИ: данные приходят через стандартный ввод, ответ уходит через стандартный вывод.
+    /// Из настроек читается одна тема; ничего не записывается, в том числе в лог.
+    /// </summary>
+    private void Confirm()
+    {
+        _confirmOnly = true;
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        using var input = Console.OpenStandardInput();
+        if (AiConfirmProtocol.ReadRequest(input) is not { } request)
+        {
+            Shutdown(2);
+            return;
+        }
+
+        var answer = AiConfirmAnswer.Unavailable;
+        if (Environment.UserInteractive)
+        {
+            ThemeService.Apply(ThemeService.Parse(Settings.ReadTheme()));
+            var window = new AiConfirmWindow(request);
+            window.ShowDialog();
+            answer = window.Answer;
+        }
+
+        using var output = Console.OpenStandardOutput();
+        AiConfirmProtocol.WriteAnswer(output, request.Id, answer);
+        Shutdown();
+    }
+
+    private bool _confirmOnly;
+
     protected override void OnExit(ExitEventArgs e)
     {
-        EditorZoom.SaveNow();
+        if (!_confirmOnly)
+            EditorZoom.SaveNow();
         base.OnExit(e);
     }
 
