@@ -1,6 +1,4 @@
-using AutoProdScripts.Core.Connections;
-
-namespace AutoProdScripts.Services.Settings;
+namespace AutoProdScripts.Core.Connections;
 
 /// <summary>Пароли подключений к базам — только в Windows Credential Manager, без копий на диске.</summary>
 public sealed class CredentialSecretStore : ISecretStore

@@ -1,13 +1,13 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace AutoProdScripts.Services.Settings;
+namespace AutoProdScripts.Core.Connections;
 
 /// <summary>
 /// Minimal Windows Credential Manager wrapper (generic credentials).
 /// Safe no-op on non-Windows or if API calls fail.
 /// </summary>
-internal static class CredentialManagerStore
+public static class CredentialManagerStore
 {
     private const int CredTypeGeneric = 1;
     private const int CredPersistLocalMachine = 2;
