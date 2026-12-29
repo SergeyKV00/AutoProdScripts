@@ -104,7 +104,7 @@ internal static class ChatTurn
                     yield return new ChatTextDelta(text.Text);
                     break;
                 case FunctionCallContent call:
-                    yield return new ChatToolStarted(call.Name);
+                    yield return recorder.Started(call);
                     break;
                 case FunctionResultContent result:
                     yield return recorder.Finished(result);
@@ -116,7 +116,7 @@ internal static class ChatTurn
     /// <summary>Стоит между циклом инструментов и выходом в сеть: видит каждое обращение к модели отдельно.</summary>
     private sealed class Recorder(ChatTurnRequest request) : DelegatingChatClient(new CheckedChatClient(new Borrowed(request.Client), request.Map))
     {
-        private readonly Dictionary<string, (string Tool, string? Status)> _tools = [];
+        private readonly Dictionary<string, (string Tool, string? Status, string Result)> _tools = [];
         private readonly StringBuilder _partial = new();
         private string _last = string.Empty;
         private bool _lastHadCalls;
@@ -183,13 +183,17 @@ internal static class ChatTurn
                 await request.Tools!.InvokeAsync(context.Function, context.Arguments, cancellationToken).ConfigureAwait(false), request.Map);
             cancellationToken.ThrowIfCancellationRequested();
             request.Log?.Result(context.FunctionCallIndex, result);
+            var text = ChatJson.ToText(result);
             _tools[context.CallContent.CallId] = (context.Function.Name,
-                result is JsonObject item && item["status"] is JsonValue status ? status.ToString() : null);
-            return ChatJson.ToText(result);
+                result is JsonObject item && item["status"] is JsonValue status ? status.ToString() : null, text);
+            return text;
         }
 
+        public ChatToolStarted Started(FunctionCallContent call) =>
+            new(Clean(call.Name), ChatJson.ToText(MessagePrivacyFilter.CleanJson(ChatJson.ToNode(call.Arguments), request.Map)));
+
         public ChatToolFinished Finished(FunctionResultContent result) =>
-            _tools.TryGetValue(result.CallId, out var tool) ? new ChatToolFinished(tool.Tool, tool.Status) : new ChatToolFinished("?", nameof(AiCallStatus.Denied));
+            _tools.TryGetValue(result.CallId, out var tool) ? new ChatToolFinished(tool.Tool, tool.Status, tool.Result) : new ChatToolFinished("?", nameof(AiCallStatus.Denied));
 
         public ChatFinished Finish()
         {

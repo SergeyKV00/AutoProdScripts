@@ -13,6 +13,14 @@ public enum ChatMode
 /// <param name="Sql">SQL из редактора, который пользователь приложил к сообщению.</param>
 public sealed record ChatDraft(string Text, string? Sql = null);
 
+/// <summary>То, что уйдёт модели, если отправить черновик сейчас.</summary>
+/// <param name="Text">null — отправлять нельзя, причина в <paramref name="Blocked"/>.</param>
+public sealed record ChatPreview(string? Text, IReadOnlyList<ChatReplacement> Replacements, string? Blocked);
+
+/// <param name="Original">Настоящее значение: только показать пользователю.</param>
+/// <param name="CanRestore">Можно отправить как есть.</param>
+public sealed record ChatReplacement(string Label, string Original, bool CanRestore);
+
 /// <summary>Сообщение не отправлено, и в истории его нет.</summary>
 public sealed class ChatRefusedException(string code, string message) : Exception(message)
 {
@@ -27,9 +35,11 @@ public sealed record ChatSent(string Text, int Replacements, int? VisibleFrom) :
 
 public sealed record ChatTextDelta(string Text) : ChatEvent;
 
-public sealed record ChatToolStarted(string Tool) : ChatEvent;
+/// <param name="Arguments">Обезличенные аргументы, JSON.</param>
+public sealed record ChatToolStarted(string Tool, string Arguments = "{}") : ChatEvent;
 
-public sealed record ChatToolFinished(string Tool, string? Status) : ChatEvent;
+/// <param name="Result">Ровно то, что получила модель, JSON.</param>
+public sealed record ChatToolFinished(string Tool, string? Status, string? Result = null) : ChatEvent;
 
 public enum ChatOutcome
 {

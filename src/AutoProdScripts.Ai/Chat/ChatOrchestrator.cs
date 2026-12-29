@@ -9,11 +9,15 @@ namespace AutoProdScripts.Ai.Chat;
 /// <summary>Открытый диалог. Значения за метками живут, пока он открыт.</summary>
 public sealed class ChatSession
 {
-    internal ChatSession(Guid id) => Id = id;
+    internal ChatSession(Guid id, PlaceholderMap? placeholders = null)
+    {
+        Id = id;
+        Placeholders = placeholders ?? new PlaceholderMap();
+    }
 
     public Guid Id { get; }
     public ChatMode Mode { get; set; }
-    public PlaceholderMap Placeholders { get; } = new();
+    public PlaceholderMap Placeholders { get; }
 
     internal int Busy;
 }
@@ -27,13 +31,14 @@ public sealed class ChatOrchestrator(
 {
     /// <summary>Новый диалог. Подключение к базе потом не меняется.</summary>
     /// <param name="connection">Имя разрешённого подключения; null — без базы.</param>
+    /// <param name="placeholders">Метки, которые пользователь уже видел в <see cref="Preview"/> до создания диалога.</param>
     /// <exception cref="AiDeniedException">База не разрешена.</exception>
-    public ChatSession Create(Guid providerId, string? connection = null, string? database = null)
+    public ChatSession Create(Guid providerId, string? connection = null, string? database = null, PlaceholderMap? placeholders = null)
     {
         var profile = Profile(providerId);
         AiGrant? grant = connection is null || database is null ? null : access.Load().Database(connection, database);
         var chat = chats.Create(grant?.Profile.Id, grant?.Database, profile.Id, profile.Model);
-        return new ChatSession(chat.Id) { Mode = grant is null ? ChatMode.TextOnly : ChatMode.Database };
+        return new ChatSession(chat.Id, placeholders) { Mode = grant is null ? ChatMode.TextOnly : ChatMode.Database };
     }
 
     /// <summary>Продолжить сохранённый диалог.</summary>
@@ -140,13 +145,23 @@ public sealed class ChatOrchestrator(
     {
         if (string.IsNullOrWhiteSpace(draft.Text) && string.IsNullOrWhiteSpace(draft.Sql))
             throw new ChatRefusedException("setup", "Введите сообщение.");
+        var preview = Preview(draft, map);
+        return preview.Text is { } text ? (text, preview.Replacements.Count) : throw new ChatRefusedException("privacy", preview.Blocked!);
+    }
+
+    /// <summary>Обезличить черновик так же, как при отправке. Ничего не отправляет и не записывает.</summary>
+    public static ChatPreview Preview(ChatDraft draft, PlaceholderMap map)
+    {
         var text = MessagePrivacyFilter.Filter(draft.Text, map);
         var sql = string.IsNullOrWhiteSpace(draft.Sql) ? null : MessagePrivacyFilter.FilterSql(draft.Sql, map);
         if ((text.Blocked ?? sql?.Blocked) is { } reason)
-            throw new ChatRefusedException("privacy", reason);
+            return new ChatPreview(null, [], reason);
         var whole = sql is null ? text.Text! : $"{text.Text}\n```sql\n{sql.Text}\n```";
         // Соседство текста и SQL не должно давать нового совпадения, которого пользователь не видел.
-        return (MessagePrivacyFilter.Clean(whole, map), text.Replacements.Count + (sql?.Replacements.Count ?? 0));
+        var clean = MessagePrivacyFilter.Clean(whole, map);
+        static IEnumerable<ChatReplacement> List(string source, FilteredMessage message) =>
+            message.Replacements.Select(r => new ChatReplacement(r.Label, source.Substring(r.Start, r.Length), r.CanRestore));
+        return new ChatPreview(clean, [.. List(draft.Text, text), .. sql is null ? [] : List(draft.Sql!, sql)], null);
     }
 
     private IChatClient CreateClient(IChatProvider provider, ChatProviderProfile profile)
