@@ -22,13 +22,29 @@ public sealed class ConnectionStore
     private readonly string _path;
     private readonly ISecretStore _secrets;
     private readonly List<DbConnectionProfile> _items = new();
+    private readonly bool _readOnly;
 
-    public ConnectionStore(string directory, ISecretStore secrets)
+    public ConnectionStore(string directory, ISecretStore secrets) : this(directory, secrets, readOnly: false)
+    {
+    }
+
+    private ConnectionStore(string directory, ISecretStore secrets, bool readOnly)
     {
         _path = Path.Combine(directory, "connections.json");
         _secrets = secrets;
-        Load();
+        _readOnly = readOnly;
+        if (readOnly)
+            LoadReadOnly();
+        else
+            Load();
     }
+
+    /// <summary>
+    /// Снимок подключений, который ничего не пишет: ни файл, ни перенос старых полей, ни пароли.
+    /// Другой процесс может в это время читать и заменять файл.
+    /// </summary>
+    /// <exception cref="InvalidDataException">Файл повреждён; он остаётся на месте.</exception>
+    public static ConnectionStore OpenReadOnly(string directory, ISecretStore secrets) => new(directory, secrets, readOnly: true);
 
     public event Action? Changed;
 
@@ -54,6 +70,7 @@ public sealed class ConnectionStore
     /// <param name="password">null — пароль не менять.</param>
     public void Save(DbConnectionProfile profile, string? password)
     {
+        EnsureWritable();
         var copy = profile.Clone();
         copy.Name = copy.Name.Trim();
         copy.Group = NormalizeGroup(copy.Group);
@@ -100,6 +117,7 @@ public sealed class ConnectionStore
 
     public void Delete(Guid id)
     {
+        EnsureWritable();
         _items.RemoveAll(p => p.Id == id);
         _secrets.Delete(SecretKey(id));
         Persist();
@@ -107,6 +125,48 @@ public sealed class ConnectionStore
 
     private bool IsNameTaken(string name, Guid? ignoreId) =>
         _items.Any(p => p.Id != ignoreId && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    private void EnsureWritable()
+    {
+        if (_readOnly)
+            throw new InvalidOperationException("Подключения открыты только для чтения.");
+    }
+
+    private void LoadReadOnly()
+    {
+        try
+        {
+            using var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var items = JsonSerializer.Deserialize<List<DbConnectionProfile?>>(file, Json) ?? new();
+            if (items.Contains(null))
+                throw new InvalidDataException("Файл подключений повреждён: в нём есть пустая запись.");
+            _items.AddRange(items!);
+            Migrate(_items);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Подключений ещё нет.
+        }
+        catch (JsonException)
+        {
+            // Без текста исключения: в нём может быть фрагмент файла.
+            throw new InvalidDataException("Файл подключений повреждён: его не удалось прочитать.");
+        }
+    }
+
+    /// <returns>true — что-то перенесено из старых полей.</returns>
+    private static bool Migrate(List<DbConnectionProfile> items)
+    {
+        var migrated = MigrateEnvironments(items);
+        foreach (var profile in items.Where(p => p.LegacyCommandTimeoutSeconds is not null))
+        {
+            profile.CommandTimeoutSeconds = MigrateTimeout(profile.LegacyCommandTimeoutSeconds!.Value);
+            profile.LegacyCommandTimeoutSeconds = null;
+            migrated = true;
+        }
+
+        return migrated;
+    }
 
     private void Load()
     {
@@ -116,15 +176,7 @@ public sealed class ConnectionStore
         try
         {
             _items.AddRange(JsonSerializer.Deserialize<List<DbConnectionProfile>>(File.ReadAllText(_path), Json) ?? new());
-            var migrated = MigrateEnvironments(_items);
-            foreach (var profile in _items.Where(p => p.LegacyCommandTimeoutSeconds is not null))
-            {
-                profile.CommandTimeoutSeconds = MigrateTimeout(profile.LegacyCommandTimeoutSeconds!.Value);
-                profile.LegacyCommandTimeoutSeconds = null;
-                migrated = true;
-            }
-
-            if (migrated)
+            if (Migrate(_items))
                 TryPersist();
         }
         catch (JsonException)
@@ -166,6 +218,7 @@ public sealed class ConnectionStore
     /// <summary>Переименовать группу вместе с вложенными.</summary>
     public void RenameGroup(string group, string newName)
     {
+        EnsureWritable();
         var from = NormalizeGroup(group);
         var to = NormalizeGroup(newName);
         if (from.Length == 0)
