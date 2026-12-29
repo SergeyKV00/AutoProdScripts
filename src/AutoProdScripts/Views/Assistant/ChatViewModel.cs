@@ -139,8 +139,13 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
             if (Providers.Count > 0)
             {
                 Chats = services.Chats.GetAll();
+                // Открытый диалог удалили в окне истории.
+                if (!_busy && _chat is { } open && Chats.All(c => c.Id != open.Id))
+                    Reset();
                 if (_session is null && Provider is null)
                     SelectDefault();
+                if (_model.Length == 0)
+                    _model = Provider?.Model ?? string.Empty;
             }
         }
         catch (Exception ex) when (IsStorageError(ex))
@@ -190,13 +195,18 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
     {
         if (_busy)
             return;
+        Reset();
+        LoadConnections();
+        RaiseAll();
+        InputRequested?.Invoke();
+    }
+
+    private void Reset()
+    {
         (_session, _chat, _map) = (null, null, new PlaceholderMap());
         Items.Clear();
         ClosePreview();
         RemainingQueries = null;
-        LoadConnections();
-        RaiseAll();
-        InputRequested?.Invoke();
     }
 
     public void OpenChat(Guid id)
@@ -326,6 +336,7 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
         {
             var listed = await services.Models.Lists.GetAsync(provider.Id, refresh: false, CancellationToken.None);
             ListedModels = listed.Select(m => m.Id).ToList();
+            Raise(nameof(ListedModels));
         }
         catch (Exception ex) when (ex is ProviderException or InvalidOperationException)
         {

@@ -418,11 +418,7 @@ public partial class AiChatPanel : UserControl
             _model!.SelectModel(id, string.Empty);
     }
 
-    private async void Model_DropDownOpened(object? sender, EventArgs e)
-    {
-        await _model!.LoadModelsAsync();
-        ShowState();
-    }
+    private async void Model_DropDownOpened(object? sender, EventArgs e) => await _model!.LoadModelsAsync();
 
     private void Model_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {

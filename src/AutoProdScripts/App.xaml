@@ -94,6 +94,47 @@
       </Setter>
     </Style>
 
+    <!-- Раскрывающийся блок со стрелкой в цвете текста. -->
+    <Style TargetType="Expander">
+      <Setter Property="Foreground" Value="{DynamicResource FgBrush}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Expander">
+            <DockPanel>
+              <ToggleButton x:Name="Head" DockPanel.Dock="Top" Focusable="True" Cursor="Hand"
+                            Foreground="{TemplateBinding Foreground}" Content="{TemplateBinding Header}"
+                            IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <DockPanel Background="Transparent">
+                      <Path x:Name="Arrow" Data="M 0 0 L 4 4 L 0 8" Width="8" Height="10" Margin="2,1,6,0" VerticalAlignment="Center"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4" RenderTransformOrigin="0.3,0.45"/>
+                      <ContentPresenter VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsChecked" Value="True">
+                        <Setter TargetName="Arrow" Property="RenderTransform">
+                          <Setter.Value>
+                            <RotateTransform Angle="90"/>
+                          </Setter.Value>
+                        </Setter>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter x:Name="Body" Visibility="Collapsed"/>
+            </DockPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsExpanded" Value="True">
+                <Setter TargetName="Body" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="Background" Value="{DynamicResource InputBrush}"/>
       <Setter Property="Foreground" Value="{DynamicResource FgBrush}"/>

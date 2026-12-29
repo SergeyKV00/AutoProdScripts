@@ -63,7 +63,7 @@ public partial class AiHistoryWindow : Window
                 AiCallStatus.Error or AiCallStatus.Denied => "DangerBrush",
                 _ => "WarnBrush"
             });
-            line.Inlines.Add($"{call.StartedAt.LocalDateTime:dd.MM.yyyy HH:mm:ss}  {Source(call)}  {call.Tool}  {call.Database}  ");
+            line.Inlines.Add($"{call.StartedAt.LocalDateTime:dd.MM.yyyy HH:mm:ss}  {Source(call)}  {ChatToolItem.TitleOf(call.Tool)}  {call.Database}  ");
             line.Inlines.Add(outcome);
             List.Items.Add(new ListBoxItem { Content = line, Tag = call });
         }

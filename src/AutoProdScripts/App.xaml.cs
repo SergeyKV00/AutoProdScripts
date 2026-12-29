@@ -67,6 +67,8 @@ public partial class App : Application
             FrameworkElement.LoadedEvent,
             new RoutedEventHandler(OnWindowLoaded));
         base.OnStartup(e);
+        if (AppPaths.IsRedirected)
+            return;
         if (e.Args.Contains(AiConfirmProtocol.Argument))
         {
             Confirm();

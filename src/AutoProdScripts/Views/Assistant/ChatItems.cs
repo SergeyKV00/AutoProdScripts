@@ -90,18 +90,20 @@ internal sealed class ChatToolItem : ChatItem
     public ChatToolItem(string tool, string arguments)
     {
         _arguments = arguments;
-        Title = tool switch
-        {
-            "search_objects" => "Поиск объектов",
-            "describe_table" => "Структура таблицы",
-            "get_relationships" => "Связи таблицы",
-            "get_definition" => "Текст объекта",
-            AiQueryService.Tool => "Запрос к базе",
-            _ => tool
-        };
+        Title = TitleOf(tool);
         Target = TargetOf(Parse(arguments));
         Outcome = "выполняется…";
     }
+
+    public static string TitleOf(string tool) => tool switch
+    {
+        "search_objects" => "Поиск объектов",
+        "describe_table" => "Структура таблицы",
+        "get_relationships" => "Связи таблицы",
+        "get_definition" => "Текст объекта",
+        AiQueryService.Tool => "Запрос к базе",
+        _ => tool
+    };
 
     public string Title { get; }
 

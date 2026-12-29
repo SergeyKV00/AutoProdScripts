@@ -318,9 +318,22 @@ internal sealed class MarkdownView : StackPanel
             Padding = new Thickness(8, 6, 8, 6),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             // Высота — по тексту: прокручивается весь разговор.
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            SyntaxHighlighting = isSql ? SqlHighlightingLoader.GetDefinition() : null
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
+        if (isSql)
+        {
+            void Highlight() => editor.SyntaxHighlighting = SqlHighlightingLoader.GetDefinition();
+            Highlight();
+            // Подписка — только пока блок на экране: иначе закрытые диалоги остались бы в памяти.
+            editor.Loaded += (_, _) =>
+            {
+                ThemeService.ThemeChanged -= Highlight;
+                ThemeService.ThemeChanged += Highlight;
+                Highlight();
+            };
+            editor.Unloaded += (_, _) => ThemeService.ThemeChanged -= Highlight;
+        }
+
         editor.SetResourceReference(Control.BackgroundProperty, "InputBrush");
         editor.SetResourceReference(Control.ForegroundProperty, "FgBrush");
         AutomationProperties.SetName(editor, isSql ? "SQL из ответа" : "Код из ответа");

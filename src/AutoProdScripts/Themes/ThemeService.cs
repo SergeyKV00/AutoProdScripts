@@ -27,7 +27,7 @@ public static class ThemeService
         var dictionaries = Application.Current.Resources.MergedDictionaries;
         var next = new ResourceDictionary
         {
-            Source = new Uri($"pack://application:,,,/Themes/{FileName(theme)}.xaml", UriKind.Absolute)
+            Source = new Uri($"pack://application:,,,/AutoProdScripts;component/Themes/{FileName(theme)}.xaml", UriKind.Absolute)
         };
         if (dictionaries.Count > 0)
             dictionaries[0] = next;

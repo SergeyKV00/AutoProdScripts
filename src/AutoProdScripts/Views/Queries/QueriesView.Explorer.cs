@@ -58,7 +58,7 @@ public partial class QueriesView
 
     private void ResetZoom_Click(object sender, RoutedEventArgs e) => EditorZoom.Reset(Editor);
 
-    private void SaveExplorerState()
+    internal void SaveExplorerState()
     {
         _explorerTimer.Stop();
         if (!_initialized)

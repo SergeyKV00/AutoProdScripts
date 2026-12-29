@@ -43,7 +43,7 @@ public static class WindowTheme
             return _icon;
 
         // BitmapFrame, а не BitmapImage: так окно берёт из .ico кадр нужного размера, а не первый (16 px).
-        _icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute),
+        _icon = BitmapFrame.Create(new Uri("pack://application:,,,/AutoProdScripts;component/Assets/app.ico", UriKind.Absolute),
             BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
         return _icon;
     }

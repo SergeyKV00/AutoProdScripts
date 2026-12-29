@@ -14,6 +14,9 @@ public partial class QueriesView : IAssistantHost
 {
     private ChatViewModel? _chat;
 
+    /// <summary>null — панель ещё не открывали.</summary>
+    internal ChatViewModel? Chat => _chat;
+
     /// <summary>Открыть настройки на вкладке «ИИ».</summary>
     public event Action? AssistantSettingsRequested;
 
@@ -143,11 +146,13 @@ public partial class QueriesView : IAssistantHost
     void IAssistantHost.OpenSql(PlaceholderScript script, Guid? connectionId, string? database)
     {
         var doc = CreateDraft(script.Sql, string.Empty);
+        // Подключение — диалога; если его нет — без него, а не «как у соседней вкладки».
+        (doc.Regional, doc.ConnectionId, doc.Database) = (false, null, string.Empty);
         if (connectionId is { } id && App.Connections.GetAll().Any(p => p.Id == id))
             SetConnection(doc, id, database);
         SetValues(doc, script.Values);
         ActivateDocument(doc);
-        doc.Results.Summary = "Скрипт из чата. Он не выполнялся: проверьте его.";
+        doc.Results.Summary = (doc.ConnectionId is null ? "Выберите подключение. " : string.Empty) + "Скрипт из чата не выполнялся: проверьте его.";
         QueryLog.Action("Скрипт из чата открыт в новой вкладке.");
     }
 
