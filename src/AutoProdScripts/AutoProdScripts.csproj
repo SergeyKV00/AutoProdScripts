@@ -20,6 +20,7 @@
     <PackageReference Include="AvalonEdit" Version="6.3.0.90" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Identity.Broker" Version="1.7.0" />
+    <PackageReference Include="Markdig" Version="1.8.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
@@ -35,6 +36,10 @@
   <ItemGroup>
     <ProjectReference Include="..\AutoProdScripts.Core\AutoProdScripts.Core.csproj" />
     <ProjectReference Include="..\AutoProdScripts.Ai\AutoProdScripts.Ai.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AutoProdScripts.App.Tests" />
   </ItemGroup>
 
 </Project>

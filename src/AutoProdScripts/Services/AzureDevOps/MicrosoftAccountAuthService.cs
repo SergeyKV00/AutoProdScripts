@@ -21,9 +21,7 @@ public static class MicrosoftAccountAuthService
         "499b84ac-1321-427f-aa17-267ca6975798/user_impersonation"
     };
 
-    private static string AppDataDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "AutoProdScripts");
+    private static string AppDataDir => AppPaths.Data;
 
     private static string RecordPath => Path.Combine(AppDataDir, "microsoft-account.json");
 

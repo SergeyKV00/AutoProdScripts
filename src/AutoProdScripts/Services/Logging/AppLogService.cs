@@ -12,10 +12,7 @@ public sealed class AppLogService
 
     public AppLogService()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AutoProdScripts",
-            "logs");
+        var dir = Path.Combine(AppPaths.Data, "logs");
         Directory.CreateDirectory(dir);
         _logPath = Path.Combine(dir, $"app-{DateTime.Now:yyyyMMdd}.log");
     }

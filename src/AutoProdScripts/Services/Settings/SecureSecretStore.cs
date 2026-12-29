@@ -24,7 +24,7 @@ public sealed class SecureSecretStore
         Directory.CreateDirectory(Path.GetDirectoryName(_patPath)!);
 
         // Prefer Windows Credential Manager when possible.
-        if (CredentialManagerStore.TrySave(TargetName, pat))
+        if (AppPaths.Secrets.TrySave(TargetName, pat))
         {
             // Keep DPAPI file in sync as a secondary store for portability within the same user profile.
         }
@@ -36,11 +36,8 @@ public sealed class SecureSecretStore
 
     public string? LoadPat()
     {
-        if (CredentialManagerStore.TryLoad(TargetName, out var fromCred) &&
-            !string.IsNullOrWhiteSpace(fromCred))
-        {
+        if (AppPaths.Secrets.Load(TargetName) is { } fromCred && !string.IsNullOrWhiteSpace(fromCred))
             return fromCred;
-        }
 
         if (!File.Exists(_patPath))
             return null;
@@ -59,7 +56,7 @@ public sealed class SecureSecretStore
 
     public void ClearPat()
     {
-        CredentialManagerStore.TryDelete(TargetName);
+        AppPaths.Secrets.Delete(TargetName);
         if (File.Exists(_patPath))
             File.Delete(_patPath);
     }

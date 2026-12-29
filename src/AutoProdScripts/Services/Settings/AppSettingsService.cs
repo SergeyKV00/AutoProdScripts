@@ -19,9 +19,7 @@ public sealed class AppSettingsService
 
     public AppSettingsService()
     {
-        _settingsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AutoProdScripts");
+        _settingsDir = AppPaths.Data;
         _settingsPath = Path.Combine(_settingsDir, "settings.json");
         _secrets = new SecureSecretStore(_settingsDir);
     }

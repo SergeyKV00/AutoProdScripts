@@ -6,10 +6,12 @@ using AutoProdScripts.Core.Library;
 using AutoProdScripts.Core.Workspace;
 using AutoProdScripts.Core.Regions;
 using AutoProdScripts.Editors;
+using AutoProdScripts.Services;
 using AutoProdScripts.Services.Logging;
 using AutoProdScripts.Services.Settings;
 using AutoProdScripts.Themes;
 using AutoProdScripts.Views;
+using AutoProdScripts.Views.Assistant;
 
 namespace AutoProdScripts;
 
@@ -50,7 +52,13 @@ public partial class App : Application
 
     /// <summary>Подключения раздела «Запросы»; читаются при первом обращении.</summary>
     public static ConnectionStore Connections =>
-        _connections ??= new ConnectionStore(Settings.SettingsDirectory, new CredentialSecretStore());
+        _connections ??= new ConnectionStore(Settings.SettingsDirectory, AppPaths.Secrets);
+
+    private static AssistantServices? _assistant;
+
+    /// <summary>Всё для чата с ИИ. До первого обращения ни файлов, ни сети.</summary>
+    internal static AssistantServices Assistant =>
+        _assistant ??= new AssistantServices(AppPaths.Data, AppPaths.Local, AppPaths.Secrets, new WindowConfirmation());
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -108,6 +116,7 @@ public partial class App : Application
     {
         if (!_confirmOnly)
             EditorZoom.SaveNow();
+        _assistant?.Dispose();
         base.OnExit(e);
     }
 
