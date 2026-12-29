@@ -19,8 +19,14 @@ public partial class AiPrivacyEditor : UserControl
         _services = services;
         // Пока ИИ не пользовались, файла истории нет, и создавать его ради чтения срока незачем.
         DaysBox.Text = AiHistoryStore.DefaultKeepDays.ToString();
-        if (historyExists)
+        // Открытие обновляет файл прежней версии, и старый сервер MCP перестаёт его читать: только когда вкладку показали.
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible || !historyExists)
+                return;
+            historyExists = false;
             Try(() => DaysBox.Text = services.History.KeepDays.ToString());
+        };
     }
 
     private void Days_Click(object sender, RoutedEventArgs e) => SaveDays(DaysBox.Text);
