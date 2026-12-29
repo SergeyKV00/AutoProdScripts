@@ -22,6 +22,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AutoProdScripts.Core\AutoProdScripts.Core.csproj" />
+    <ProjectReference Include="..\..\src\AutoProdScripts.McpServer\AutoProdScripts.McpServer.csproj" />
+    <ProjectReference Include="..\AutoProdScripts.McpTestHost\AutoProdScripts.McpTestHost.csproj" />
+    <!-- Только порядок сборки: тест открывает настоящее окно подтверждения. -->
+    <ProjectReference Include="..\..\src\AutoProdScripts\AutoProdScripts.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
 
 </Project>
