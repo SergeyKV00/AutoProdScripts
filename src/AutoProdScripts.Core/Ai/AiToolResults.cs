@@ -27,7 +27,8 @@ public enum AiObjectType
 
 public sealed record AiObject(string Schema, string Name, string Type);
 
-public sealed record AiColumn(string Name, string Type, bool Nullable, bool PrimaryKey);
+/// <param name="Category">Ожидаемая категория: по имени, типу и источнику; значения не читаются.</param>
+public sealed record AiColumn(string Name, string Type, bool Nullable, bool PrimaryKey, AiColumnCategory Category);
 
 /// <param name="Kind">Первичный, уникальный или внешний (с таблицей, на которую ссылается).</param>
 public sealed record AiKey(string Name, string Kind);

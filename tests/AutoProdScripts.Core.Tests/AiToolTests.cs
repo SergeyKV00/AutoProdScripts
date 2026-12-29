@@ -113,7 +113,10 @@ public sealed class AiToolTests : IClassFixture<AiDatabase>, IDisposable
         AllowLocal();
 
         var table = Ok(await _service.DescribeTableAsync(_context, "Учебная", "tempdb", _db.Schema, "Orders", default));
-        Assert.Equal([new("Id", "int", false, true), new("CustomerId", "int", false, false), new("Note", "nvarchar(max)", true, false)], table.Columns);
+        Assert.Equal([
+            new("Id", "int", false, true, AiColumnCategory.Ordinary), new("CustomerId", "int", false, false, AiColumnCategory.Ordinary),
+            new("Note", "nvarchar(max)", true, false, AiColumnCategory.Undetermined)
+        ], table.Columns);
         Assert.Contains(table.Keys, k => k.Name == "FK_" + _db.Schema && k.Kind.EndsWith(_db.Schema + ".Customers"));
         var customers = Ok(await _service.DescribeTableAsync(_context, "Учебная", "tempdb", _db.Schema, "Customers", default));
         Assert.Equal([new("PK_" + _db.Schema, "первичный"), new("UQ_" + _db.Schema, "уникальный")], customers.Keys.OrderBy(k => k.Name));
@@ -121,6 +124,8 @@ public sealed class AiToolTests : IClassFixture<AiDatabase>, IDisposable
         var view = Ok(await _service.DescribeTableAsync(_context, "Учебная", "tempdb", _db.Schema, "CustomerNames", default));
         Assert.Equal("View", view.Type);
         Assert.Empty(view.Keys);
+        // Name из таблицы клиентов — ФИО; у константы источника нет.
+        Assert.Equal([AiColumnCategory.Personal, AiColumnCategory.Undetermined], view.Columns.Select(c => c.Category));
 
         foreach (var name in new[] { "Hidden", "Нет", "", new string('x', 200) })
             Assert.Equal(AiCallStatus.Denied, (await _service.DescribeTableAsync(_context, "Учебная", "tempdb", _db.Schema, name, default)).Status);

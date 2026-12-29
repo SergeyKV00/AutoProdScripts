@@ -27,7 +27,7 @@ public static class AiToolCatalog
                     CancellationToken cancellationToken = default) =>
                 service.SearchObjectsAsync(context, connection, database, namePart, type, limit, cancellationToken)),
 
-        Tool("describe_table", "Столбцы таблицы или представления: тип, NULL, первичный ключ; ключи таблицы.",
+        Tool("describe_table", "Столбцы таблицы или представления: тип, NULL, первичный ключ, ожидаемая категория данных; ключи таблицы.",
             ([Description(Connection)] string connection,
                     [Description(Database)] string database,
                     [Description("Схема, например dbo.")] string schema,

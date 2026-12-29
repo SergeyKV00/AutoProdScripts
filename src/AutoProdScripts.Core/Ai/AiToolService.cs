@@ -114,9 +114,11 @@ public sealed class AiToolService : IAiToolService
                 ? await target.Metadata.GetChildrenAsync(target.ConnectionString, item, DbObjectKind.Key, token).ConfigureAwait(false)
                 : [];
 
+            var categories = await CategoriesAsync(target, item, columns, token).ConfigureAwait(false);
+
             var budget = new AiJson.Budget();
             var table = new AiTable(item.Schema ?? string.Empty, item.Name, AiNames.Of(item.Kind),
-                budget.Fit(columns.Select(c => new AiColumn(c.Name, c.Type, c.IsNullable, c.IsKey))),
+                budget.Fit(columns.Select((c, i) => new AiColumn(c.Name, c.Type, c.IsNullable, c.IsKey, categories[i]))),
                 budget.Fit(keys.Select(k => new AiKey(k.Name, k.Detail ?? string.Empty))));
             return new Output<AiTable>(table, table.Columns.Count, budget.Truncated);
         }, cancellationToken);
@@ -173,6 +175,37 @@ public sealed class AiToolService : IAiToolService
     {
         var grant = access.Database(connection, database);
         return new Target(grant, context, access, _metadata(grant.Profile.Provider));
+    }
+
+    private async Task<IReadOnlyList<AiColumnCategory>> CategoriesAsync(
+        Target target, DbObjectInfo item, IReadOnlyList<DbColumnInfo> columns, CancellationToken cancellationToken)
+    {
+        var database = target.Grant.Database;
+        IReadOnlyList<SourceColumn> known = [];
+        if (item.Kind == DbObjectKind.View)
+        {
+            var reader = new ColumnOriginReader(
+                name => target.Access.ConnectionString(target.Grant with { Database = name }, target.Context), target.Grant.Rule.Databases);
+            try
+            {
+                known = (await reader.ObjectAsync(database, new ObjectReference(null, null, item.Schema, item.Name), cancellationToken)
+                    .ConfigureAwait(false)).Columns;
+            }
+            catch (AiQueryRejectedException)
+            {
+                // Источники неизвестны — колонки представления останутся неопределёнными.
+            }
+        }
+
+        var classifier = new ColumnClassifier(target.Grant.Rule, _history.LearnedColumns(target.Grant.Profile.Id));
+        return columns.Select(c =>
+        {
+            var declared = new ColumnOrigin(database, item.Schema ?? string.Empty, item.Name, c.Name);
+            var source = item.Kind == DbObjectKind.Table
+                ? new SourceColumn(c.Type, declared, declared, c.IsComputed)
+                : known.FirstOrDefault(k => k.Declared.Column == c.Name) ?? new SourceColumn(c.Type, declared, null);
+            return classifier.Classify(source).Category;
+        }).ToList();
     }
 
     private static async Task<DbObjectInfo> FindAsync(Target target, string? schema, string name, CancellationToken cancellationToken)
