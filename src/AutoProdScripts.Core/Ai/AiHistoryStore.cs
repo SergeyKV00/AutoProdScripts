@@ -74,12 +74,12 @@ public sealed record AiCallRecord(
 public sealed record LearnedColumn(ColumnOrigin Origin, AiColumnCategory Category, PersonalKind Kind, string Rule);
 
 /// <summary>
-/// История вызовов в SQLite. Результаты, значения, адреса, логины и пароли сюда не передаются.
+/// История вызовов в SQLite; диалоги в том же файле ведёт <see cref="ChatStore"/>. Значения, адреса, логины и пароли сюда не передаются.
 /// Соединение одно и держится открытым: пока оно есть, файлы -wal и -shm не пересоздаются и сохраняют свои права.
 /// </summary>
 public sealed class AiHistoryStore : IDisposable
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
 
     /// <summary>Сколько дней хранятся вызовы.</summary>
     public const int KeepDays = 90;
@@ -168,6 +168,48 @@ public sealed class AiHistoryStore : IDisposable
         """
         ALTER TABLE sessions ADD COLUMN client_name TEXT;
         ALTER TABLE sessions ADD COLUMN client_version TEXT;
+        """,
+        """
+        CREATE TABLE chats (
+            id TEXT NOT NULL PRIMARY KEY,
+            title TEXT NOT NULL,
+            connection_id TEXT,
+            database_name TEXT,
+            provider_id TEXT,
+            model TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            messages INTEGER NOT NULL DEFAULT 0,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX chats_updated ON chats (updated_at);
+        CREATE TABLE chat_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+            number INTEGER NOT NULL,
+            author TEXT NOT NULL,
+            text TEXT NOT NULL,
+            state TEXT NOT NULL,
+            provider_id TEXT,
+            model TEXT,
+            input_tokens INTEGER,
+            output_tokens INTEGER,
+            replacements INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            UNIQUE (chat_id, number)
+        );
+        CREATE TABLE chat_results (
+            message_id INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            provider_call TEXT NOT NULL,
+            tool TEXT NOT NULL,
+            arguments TEXT NOT NULL,
+            result TEXT,
+            call_id INTEGER REFERENCES calls(id) ON DELETE SET NULL,
+            PRIMARY KEY (message_id, position)
+        );
+        CREATE INDEX chat_results_call ON chat_results (call_id);
         """
     ];
 
@@ -287,7 +329,7 @@ public sealed class AiHistoryStore : IDisposable
             Enum.Parse<AiColumnCategory>(r.GetString(2)), r.GetString(3), Enum.Parse<AiConfidence>(r.GetString(4)),
             Enum.Parse<AiColumnAction>(r.GetString(5)), r.GetInt32(6) != 0), ("$id", callId)));
 
-    /// <summary>Удалить вызовы старше <see cref="KeepDays"/> дней. Делается и само при первом обращении к истории.</summary>
+    /// <summary>Удалить вызовы и диалоги старше <see cref="KeepDays"/> дней. Делается и само при первом обращении к истории.</summary>
     public void DeleteExpired() => Write(db =>
     {
         DeleteExpired(db);
@@ -298,6 +340,7 @@ public sealed class AiHistoryStore : IDisposable
     {
         var old = _time.GetUtcNow().AddDays(-KeepDays).ToUnixTimeMilliseconds();
         db.Execute("""
+            DELETE FROM chats WHERE updated_at < $old;
             DELETE FROM calls WHERE started_at < $old;
             DELETE FROM sessions WHERE started_at < $old AND NOT EXISTS (SELECT 1 FROM calls WHERE calls.session_id = sessions.id);
             DELETE FROM session_usage WHERE used_at < $old;

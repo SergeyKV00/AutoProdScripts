@@ -86,13 +86,15 @@ public sealed class AiHistoryTests : IDisposable
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
+    [InlineData(4)]
     public void OldSchemaIsUpgradedWithoutLosingCalls(int version)
     {
         _box.History.Begin(_chat, new AiCallStart("t", 1));
         _box.History.Dispose();
         // Файл в том виде, в каком его оставила прежняя версия схемы.
-        Raw("ALTER TABLE sessions DROP COLUMN client_name; ALTER TABLE sessions DROP COLUMN client_version;"
-            + (version == 3 ? "" : "DROP INDEX calls_started; DROP TABLE call_columns; DROP TABLE rate_events; DROP TABLE session_usage;" + string.Concat(new[] { "remaining_queries", "limit_name", "code", "condition_columns", "confirmation", "parameters" }
+        Raw("DROP TABLE chat_results; DROP TABLE chat_messages; DROP TABLE chats;"
+            + (version == 4 ? "" : "ALTER TABLE sessions DROP COLUMN client_name; ALTER TABLE sessions DROP COLUMN client_version;")
+            + (version >= 3 ? "" : "DROP INDEX calls_started; DROP TABLE call_columns; DROP TABLE rate_events; DROP TABLE session_usage;" + string.Concat(new[] { "remaining_queries", "limit_name", "code", "condition_columns", "confirmation", "parameters" }
                 .Select(c => $"ALTER TABLE calls DROP COLUMN {c};")))
             + (version == 1 ? "DROP TABLE learned_columns; DROP TABLE settings;" : "") + $"PRAGMA user_version = {version};");
 
@@ -101,6 +103,7 @@ public sealed class AiHistoryTests : IDisposable
         var column = new LearnedColumn(new ColumnOrigin("db", "dbo", "T", "C"), AiColumnCategory.Personal, PersonalKind.Iin, "value:iin");
         history.Learn(connection, column);
         history.Learn(connection, column);
+        Assert.Empty(new ChatStore(history).GetAll());
 
         Assert.Empty(Assert.Single(history.Calls(_chat.SessionId)).Parameters);
         Assert.Equal(column, Assert.Single(history.LearnedColumns(connection)));
