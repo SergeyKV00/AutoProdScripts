@@ -79,10 +79,12 @@ public sealed record LearnedColumn(ColumnOrigin Origin, AiColumnCategory Categor
 /// </summary>
 public sealed class AiHistoryStore : IDisposable
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
 
     /// <summary>Сколько дней хранятся вызовы.</summary>
     public const int KeepDays = 90;
+
+    private const int MaxClientText = 100;
 
     // Обновление до версии i+1 — элемент i. Уже выпущенные элементы не менять, только дописывать новые.
     private static readonly string[] Migrations =
@@ -162,6 +164,10 @@ public sealed class AiHistoryStore : IDisposable
             bytes INTEGER NOT NULL,
             used_at INTEGER NOT NULL
         );
+        """,
+        """
+        ALTER TABLE sessions ADD COLUMN client_name TEXT;
+        ALTER TABLE sessions ADD COLUMN client_version TEXT;
         """
     ];
 
@@ -217,6 +223,31 @@ public sealed class AiHistoryStore : IDisposable
             return record;
         }
     }
+
+    /// <summary>Записать программу, которая вызывает инструменты. Её имя приходит извне, поэтому проверяется.</summary>
+    public void SaveClient(AiCallContext context, string? name, string? version) => Write(db =>
+    {
+        db.Execute("""
+            INSERT INTO sessions (id, source, started_at, client_name, client_version) VALUES ($id, $source, $now, $name, $version)
+            ON CONFLICT (id) DO UPDATE SET client_name = $name, client_version = $version WHERE source = $source;
+            """,
+            ("$id", Key(context.SessionId)), ("$source", context.Source.ToString()),
+            ("$now", _time.GetUtcNow().ToUnixTimeMilliseconds()), ("$name", ClientText(name)), ("$version", ClientText(version)));
+        return 0;
+    });
+
+    private static string? ClientText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+        if (text.Length > MaxClientText || text.Any(char.IsControl) || AiPersonalFormats.IsMatch(text) || PersonalDataPatterns.Find(text).Any())
+            return "<скрыто>";
+        return text;
+    }
+
+    public (string? Name, string? Version) Client(Guid sessionId) => Write(db => db.Read(
+        "SELECT client_name, client_version FROM sessions WHERE id = $id;",
+        r => (r.IsDBNull(0) ? null : r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1)), ("$id", Key(sessionId))).FirstOrDefault());
 
     public void Complete(long id, AiCallEnd end) => Write(db =>
     {

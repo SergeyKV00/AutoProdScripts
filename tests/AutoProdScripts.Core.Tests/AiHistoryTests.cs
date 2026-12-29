@@ -85,14 +85,15 @@ public sealed class AiHistoryTests : IDisposable
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
+    [InlineData(3)]
     public void OldSchemaIsUpgradedWithoutLosingCalls(int version)
     {
         _box.History.Begin(_chat, new AiCallStart("t", 1));
         _box.History.Dispose();
         // Файл в том виде, в каком его оставила прежняя версия схемы.
-        Raw("DROP INDEX calls_started; DROP TABLE call_columns; DROP TABLE rate_events; DROP TABLE session_usage;"
-            + string.Concat(new[] { "remaining_queries", "limit_name", "code", "condition_columns", "confirmation", "parameters" }
-                .Select(c => $"ALTER TABLE calls DROP COLUMN {c};"))
+        Raw("ALTER TABLE sessions DROP COLUMN client_name; ALTER TABLE sessions DROP COLUMN client_version;"
+            + (version == 3 ? "" : "DROP INDEX calls_started; DROP TABLE call_columns; DROP TABLE rate_events; DROP TABLE session_usage;" + string.Concat(new[] { "remaining_queries", "limit_name", "code", "condition_columns", "confirmation", "parameters" }
+                .Select(c => $"ALTER TABLE calls DROP COLUMN {c};")))
             + (version == 1 ? "DROP TABLE learned_columns; DROP TABLE settings;" : "") + $"PRAGMA user_version = {version};");
 
         using var history = new AiHistoryStore(_box.HistoryPath);
