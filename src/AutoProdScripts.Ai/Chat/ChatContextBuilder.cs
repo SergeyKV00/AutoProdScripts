@@ -17,6 +17,9 @@ internal static class ChatContextBuilder
     /// <summary>Нижняя оценка: русский текст занимает больше токенов, чем английский.</summary>
     private const int CharsPerToken = 2;
 
+    /// <summary>Обычное число знаков на токен в русских правилах и JSON: для прикидки расхода, а не для пределов.</summary>
+    private const int UsualCharsPerToken = 3;
+
     private const string Removed = """{"note":"Старый ответ убран, чтобы поместился разговор. Если он нужен, вызовите инструмент снова."}""";
 
     /// <summary>Сколько знаков остаётся на историю после правил, инструментов и места под ответ.</summary>
@@ -24,8 +27,14 @@ internal static class ChatContextBuilder
     {
         var tokens = contextSize ?? DefaultContext;
         var total = (tokens - Math.Min(8_000, tokens / 4)) * CharsPerToken;
-        return Math.Max(1_000, total - rules.Length - tools.Sum(t => t.Name.Length + t.Description.Length + t.JsonSchema.GetRawText().Length));
+        return Math.Max(1_000, total - rules.Length - SizeOf(tools));
     }
+
+    /// <summary>Примерный размер запроса в токенах, без ответа.</summary>
+    public static int Tokens(IEnumerable<ChatMessage> messages, string? rules, IEnumerable<AIFunctionDeclaration> tools) =>
+        (messages.Sum(Size) + (rules?.Length ?? 0) + SizeOf(tools)) / UsualCharsPerToken;
+
+    private static int SizeOf(IEnumerable<AIFunctionDeclaration> tools) => tools.Sum(t => t.Name.Length + t.Description.Length + t.JsonSchema.GetRawText().Length);
 
     public static ChatContext Build(IReadOnlyList<ChatMessageRecord> history, PlaceholderMap map, int budget, bool withTools)
     {

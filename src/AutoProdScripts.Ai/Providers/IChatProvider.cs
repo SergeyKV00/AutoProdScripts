@@ -38,11 +38,14 @@ public enum ProviderErrorKind
     Timeout,
     Rejected,
     ServerFailure,
-    BadResponse
+    BadResponse,
+
+    /// <summary>Один запрос больше лимита токенов: ожидание не поможет.</summary>
+    TooLarge
 }
 
 /// <summary>Ошибка поставщика без текста его ответа: в нём бывают ключи и фрагменты сообщений.</summary>
-public sealed record ProviderError(ProviderErrorKind Kind, int? Status = null, string? Code = null, int? RetryAfterSeconds = null)
+public sealed record ProviderError(ProviderErrorKind Kind, int? Status = null, string? Code = null, int? RetryAfterSeconds = null, ProviderLimit? Limit = null)
 {
     public string Message => Kind switch
     {
@@ -50,8 +53,11 @@ public sealed record ProviderError(ProviderErrorKind Kind, int? Status = null, s
         ProviderErrorKind.Certificate => "Не удалось проверить сертификат сервера модели.",
         ProviderErrorKind.Access => "Сервер модели отказал в доступе. Проверьте ключ и права.",
         ProviderErrorKind.NotFound => "Адрес или модель не найдены.",
-        ProviderErrorKind.RateLimit when RetryAfterSeconds is { } wait => $"Превышен лимит запросов к модели. Повторите через {wait} с.",
-        ProviderErrorKind.RateLimit => "Превышен лимит запросов к модели или закончилась квота.",
+        ProviderErrorKind.RateLimit when Limit is { NoQuota: true } => "Закончилась квота вашего ключа на сервисе модели.",
+        ProviderErrorKind.RateLimit when RetryAfterSeconds is { } wait => $"Исчерпан {LimitName} сервиса модели. Продолжить можно через {Duration(wait)}.",
+        ProviderErrorKind.RateLimit => $"Исчерпан {LimitName} сервиса модели, срок ожидания он не сообщил.",
+        ProviderErrorKind.TooLarge => $"Запрос больше, чем разрешает {LimitName} сервиса модели{Numbers}. Ожидание не поможет: "
+                                      + "нужен запрос короче (новый диалог) либо модель или тариф с большим лимитом.",
         ProviderErrorKind.ContextOverflow => "Разговор не помещается в контекст модели.",
         ProviderErrorKind.ToolFormat => "Модель вернула вызов инструмента в неверном формате. Проверьте её возможности ещё раз.",
         ProviderErrorKind.Redirect => "Сервер модели перенаправляет на другой адрес. Укажите конечный адрес.",
@@ -66,6 +72,17 @@ public sealed record ProviderError(ProviderErrorKind Kind, int? Status = null, s
         ({ } status, null) => $" (HTTP {status})",
         (null, { } code) => $" ({code})",
         _ => string.Empty
+    };
+
+    private string LimitName => (Limit ?? new ProviderLimit()).Name;
+
+    private string Numbers => Limit is { Allowed: { } allowed, Requested: { } requested } ? $" (лимит {allowed}, в запросе {requested})" : string.Empty;
+
+    private static string Duration(int seconds) => seconds switch
+    {
+        < 120 => $"{seconds} с",
+        < 7_200 => $"{(seconds + 59) / 60} мин",
+        _ => $"{(seconds + 59) / 3_600} ч {(seconds + 59) % 3_600 / 60} мин"
     };
 }
 
@@ -84,7 +101,7 @@ public sealed class ChatProviderRegistry
             _providers.Add(provider.Kind, provider);
     }
 
-    public static ChatProviderRegistry CreateDefault() => new(new OpenAiCompatibleProvider());
+    public static ChatProviderRegistry CreateDefault(TimeProvider? time = null) => new(new OpenAiCompatibleProvider(time));
 
     public IChatProvider Get(string kind) => _providers.GetValueOrDefault(kind)
         ?? throw new InvalidOperationException("Этот тип подключения не поддерживается вашей версией приложения.");

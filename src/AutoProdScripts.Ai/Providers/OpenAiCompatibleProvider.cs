@@ -10,7 +10,7 @@ using OpenAI.Responses;
 namespace AutoProdScripts.Ai.Providers;
 
 /// <summary>Любой сервер с API OpenAI: Chat Completions или Responses.</summary>
-public sealed class OpenAiCompatibleProvider : IChatProvider
+public sealed class OpenAiCompatibleProvider(TimeProvider? time = null) : IChatProvider
 {
     public const string KindName = "openai-compatible";
 
@@ -26,15 +26,16 @@ public sealed class OpenAiCompatibleProvider : IChatProvider
     {
         if (string.IsNullOrWhiteSpace(profile.Model))
             throw new InvalidOperationException("Укажите модель.");
-        var http = CreateHttp(profile, secret);
+        var limits = new ProviderLimits();
+        var http = CreateHttp(profile, secret, limits);
         var endpoint = new Uri(ChatProviderProfile.NormalizeAddress(profile.Address));
         return profile.Api switch
         {
             ChatApi.ChatCompletions => new Client(new ChatClient(profile.Model, new NoAuthentication(),
-                Configure(new OpenAIClientOptions { Endpoint = endpoint }, http)).AsIChatClient(), http, null),
+                Configure(new OpenAIClientOptions { Endpoint = endpoint }, http)).AsIChatClient(), http, limits, null),
             // Без хранения у поставщика: вся история каждый раз идёт от приложения.
             ChatApi.Responses => new Client(new ResponsesClient(new NoAuthentication(),
-                    Configure(new ResponsesClientOptions { Endpoint = endpoint }, http)).AsIChatClient(profile.Model), http,
+                    Configure(new ResponsesClientOptions { Endpoint = endpoint }, http)).AsIChatClient(profile.Model), http, limits,
                 _ => new CreateResponseOptions { StoredOutputEnabled = false, IncludedProperties = { IncludedResponseProperty.ReasoningEncryptedContent } }),
             _ => throw new InvalidOperationException("Неизвестный тип API.")
         };
@@ -43,7 +44,7 @@ public sealed class OpenAiCompatibleProvider : IChatProvider
     // SDK теряет размер контекста и список поддерживаемых параметров, поэтому ответ читается напрямую.
     public async Task<IReadOnlyList<ProviderModel>> ListModelsAsync(ChatProviderProfile profile, ProviderSecret secret, CancellationToken cancellationToken)
     {
-        using var http = CreateHttp(profile, secret);
+        using var http = CreateHttp(profile, secret, new ProviderLimits());
         http.MaxResponseContentBufferSize = MaxModelsBody;
         http.Timeout = TimeSpan.FromSeconds(30);
         var body = await http.GetByteArrayAsync(ChatProviderProfile.NormalizeAddress(profile.Address) + "/models", cancellationToken).ConfigureAwait(false);
@@ -91,8 +92,8 @@ public sealed class OpenAiCompatibleProvider : IChatProvider
         return new(ProviderErrorKind.BadResponse);
     }
 
-    private static HttpClient CreateHttp(ChatProviderProfile profile, ProviderSecret secret) =>
-        new(new ProviderHttpHandler(profile, secret)) { Timeout = Timeout.InfiniteTimeSpan };
+    private HttpClient CreateHttp(ChatProviderProfile profile, ProviderSecret secret, ProviderLimits limits) =>
+        new(new ProviderHttpHandler(profile, secret, limits, time ?? TimeProvider.System)) { Timeout = Timeout.InfiniteTimeSpan };
 
     private static T Configure<T>(T options, HttpClient http) where T : ClientPipelineOptions
     {
@@ -114,8 +115,11 @@ public sealed class OpenAiCompatibleProvider : IChatProvider
             ProcessNextAsync(message, pipeline, currentIndex);
     }
 
-    private sealed class Client(IChatClient inner, HttpClient http, Func<IChatClient, object?>? raw) : DelegatingChatClient(inner)
+    private sealed class Client(IChatClient inner, HttpClient http, ProviderLimits limits, Func<IChatClient, object?>? raw) : DelegatingChatClient(inner)
     {
+        public override object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceKey is null && serviceType == typeof(ProviderLimits) ? limits : base.GetService(serviceType, serviceKey);
+
         public override Task<ChatResponse> GetResponseAsync(
             IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
             base.GetResponseAsync(messages, Prepare(options), cancellationToken);

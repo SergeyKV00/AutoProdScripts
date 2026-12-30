@@ -92,6 +92,8 @@ public partial class AiChatPanel : UserControl
             SendButton.Visibility = Shown(idle);
             StopButton.Visibility = Shown(!idle);
             PreviewButton.IsEnabled = idle;
+            WaitingText.Visibility = Shown(model.WaitingText.Length > 0);
+            WaitingText.Text = model.WaitingText;
             DestinationText.Text = model.Destination;
             RemainingText.Visibility = Shown(model.RemainingQueries is not null);
             RemainingText.Text = $"Осталось запросов к базе в этом диалоге: {model.RemainingQueries}";

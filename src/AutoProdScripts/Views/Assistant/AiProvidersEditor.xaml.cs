@@ -344,7 +344,11 @@ public partial class AiProvidersEditor : UserControl
             return;
         }
 
-        if (!Ask($"Проверка отправит модели «{profile.Model}» около 20–40 коротких запросов. Они расходуют токены или квоту вашего ключа. "
+        var estimate = _services!.Models.Probe.Estimate(profile, profile.Model);
+        if (!Ask($"{(estimate.Resumed ? "Продолжение прерванной проверки: модели" : "Проверка отправит модели")} «{profile.Model}» "
+                 + $"{(estimate.Resumed ? "уйдёт ещё" : "примерно")} {estimate.Requests} запросов, около {Math.Max(1, estimate.Tokens / 1_000)} тыс. токенов без ответов "
+                 + "(больше, если модель будет ошибаться). Они расходуют токены или квоту вашего ключа. "
+                 + "Если сервис ограничивает число запросов в минуту, проверка сама подождёт и может занять несколько минут. "
                  + "Базы данных в проверке не участвуют. Начать?"))
             return;
         if (!profile.HasConsent)
@@ -356,19 +360,30 @@ public partial class AiProvidersEditor : UserControl
 
         ShowRows($"Проверка модели «{profile.Model}»", []);
         var items = new List<CapabilityCheck>();
-        await WorkAsync("Проверяю возможности…", async stop =>
+        const string checking = "Проверяю возможности…";
+        await WorkAsync(checking, async stop =>
         {
             var progress = new Progress<CapabilityCheck>(item =>
             {
                 items.Add(item);
                 ShowRows($"Проверка модели «{profile.Model}»", items);
             });
-            await Task.Run(() => _services!.Models.Probe.RunAsync(profile.Id, profile.Model, progress, stop), stop);
+            var waiting = new Progress<ChatWaiting>(w => StatusText.Text = w.Seconds > 0 ? w.Text + "." : checking);
+            var result = await Task.Run(() => _services!.Models.Probe.RunAsync(profile.Id, profile.Model, progress, waiting, stop), stop);
+            if (result.Stopped is { } reason)
+            {
+                return "Проверка приостановлена, о самой модели это ничего не говорит. " + reason
+                       + (result.Check.IsUnfinished
+                           ? " Пройденное сохранено: нажмите «Проверить возможности модели» ещё раз, и проверка продолжится с этого места."
+                           : " Остальные результаты остались от прошлой проверки.");
+            }
+
             var saved = Store.Find(profile.Id)!;
             return saved.AllowsDatabase(saved.Model, Version(saved))
                 ? "Готово: модель можно использовать с доступом к базе."
-                : "Готово. С доступом к базе эта модель работать не сможет: не пройдена цепочка вызовов. Режим «Только текст» доступен.";
-        });
+                : "Готово. С доступом к базе эта модель работать не сможет: не пройдена цепочка вызовов. Режим «Только текст» доступен. "
+                  + result.Check.Items.FirstOrDefault(i => i.State == CapabilityState.Failed && ChatProviderProfile.DatabaseChains.Contains(i.Capability))?.Reason;
+        }, "Остановлено. Пройденные проверки сохранены.");
         _services!.NotifyChanged();
         if (_current?.Id == profile.Id && Store.Find(profile.Id) is { } current)
         {
@@ -380,7 +395,7 @@ public partial class AiProvidersEditor : UserControl
     /// <summary>Проверяется то, что сохранено: иначе результат относился бы к другим настройкам.</summary>
     private bool SaveBefore() => _work is null && _current is not null && (Snapshot() == _baseline || Save());
 
-    private async Task WorkAsync(string status, Func<CancellationToken, Task<string>> work)
+    private async Task WorkAsync(string status, Func<CancellationToken, Task<string>> work, string stopped = "Остановлено.")
     {
         _work = new CancellationTokenSource();
         ShowBusy(true);
@@ -391,7 +406,7 @@ public partial class AiProvidersEditor : UserControl
         }
         catch (OperationCanceledException)
         {
-            StatusText.Text = "Остановлено. Прежний результат проверки не изменился.";
+            StatusText.Text = stopped;
         }
         catch (Exception ex) when (ex is ProviderException or ChatRefusedException or InvalidOperationException)
         {
@@ -429,7 +444,7 @@ public partial class AiProvidersEditor : UserControl
 
         if (profile.CheckOf(profile.Model, Version(profile)) is { } check)
         {
-            ShowRows($"Возможности модели «{profile.Model}»", check.Items);
+            ShowRows($"Возможности модели «{profile.Model}»" + (check.IsUnfinished ? ": проверка не закончена, её можно продолжить" : string.Empty), check.Items);
             return;
         }
 
@@ -469,11 +484,12 @@ public partial class AiProvidersEditor : UserControl
         {
             var failed = item.State == CapabilityState.Failed;
             Row((Capabilities.First(c => c.Capability == item.Capability).Title, "FgBrush"),
-                (failed ? "нет" : "да", failed ? "DangerBrush" : "SuccessBrush"),
+                item.State == CapabilityState.NotChecked ? ("не проверено", "FgMutedBrush") : (failed ? "нет" : "да", failed ? "DangerBrush" : "SuccessBrush"),
                 (item.State switch
                 {
                     CapabilityState.Declared => "сообщил сервер",
                     CapabilityState.Documented => "документация",
+                    CapabilityState.NotChecked => string.Empty,
                     _ => "проверено здесь"
                 }, "FgMutedBrush"),
                 (item.At.LocalDateTime.ToString("dd.MM.yyyy HH:mm"), "FgMutedBrush"),

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using AutoProdScripts.Ai.Providers;
 using AutoProdScripts.Core.Ai;
 using Microsoft.Extensions.AI;
@@ -22,6 +23,7 @@ internal sealed record ChatTurnRequest(
     public IChatTurnLog? Log { get; init; }
     public bool Stream { get; init; } = true;
     public Action<ChatOptions>? Configure { get; init; }
+    public TimeProvider Time { get; init; } = TimeProvider.System;
 }
 
 /// <summary>Один ответ модели со всеми вызовами инструментов.</summary>
@@ -35,7 +37,8 @@ internal static class ChatTurn
     /// <summary>Исключений нет: ошибка и отмена приходят в <see cref="ChatFinished"/>.</summary>
     public static async IAsyncEnumerable<ChatEvent> RunAsync(ChatTurnRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var recorder = new Recorder(request);
+        var waits = Channel.CreateUnbounded<ChatWaiting>();
+        var recorder = new Recorder(request, new LimitWaiter(request.Client.GetService<ProviderLimits>(), request.Time, w => waits.Writer.TryWrite(w)));
         using var loop = new FunctionInvokingChatClient(recorder)
         {
             MaximumIterationsPerRequest = MaxToolRequests,
@@ -47,16 +50,32 @@ internal static class ChatTurn
         request.Configure?.Invoke(options);
 
         ChatFinished? finished = null;
-        var updates = (request.Stream ? loop.GetStreamingResponseAsync(request.Messages, options, cancellationToken) : Whole(loop, request, options, cancellationToken))
-            .GetAsyncEnumerator(cancellationToken);
+        using var abandoned = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var updates = (request.Stream ? loop.GetStreamingResponseAsync(request.Messages, options, abandoned.Token) : Whole(loop, request, options, abandoned.Token))
+            .GetAsyncEnumerator(abandoned.Token);
+        Task<bool>? next = null;
+        Task<bool>? signal = null;
         try
         {
             while (finished is null)
             {
                 ChatResponseUpdate? update = null;
+                next = updates.MoveNextAsync().AsTask();
+                // Отсчёт ожидания идёт, пока модель молчит: между частями ответа его не показать.
+                while (!next.IsCompleted)
+                {
+                    signal ??= waits.Reader.WaitToReadAsync(CancellationToken.None).AsTask();
+                    if (await Task.WhenAny(next, signal).ConfigureAwait(false) == signal)
+                        signal = null;
+                    while (waits.Reader.TryRead(out var wait))
+                        yield return wait;
+                }
+
+                while (waits.Reader.TryRead(out var wait))
+                    yield return wait;
                 try
                 {
-                    if (await updates.MoveNextAsync().ConfigureAwait(false))
+                    if (await next.ConfigureAwait(false))
                         update = updates.Current;
                     else
                         finished = recorder.Finish();
@@ -72,7 +91,7 @@ internal static class ChatTurn
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     var error = request.Provider.Classify(ex);
-                    finished = recorder.Interrupt(ChatMessageState.Error, error.Message, error.Kind);
+                    finished = recorder.Interrupt(ChatMessageState.Error, error.Message, error);
                 }
 
                 foreach (var item in update is null ? [] : Events(update, recorder))
@@ -81,6 +100,13 @@ internal static class ChatTurn
         }
         finally
         {
+            // Перебор бросили во время ожидания: закрыть его можно только после остановки.
+            if (next is { IsCompleted: false })
+            {
+                await abandoned.CancelAsync().ConfigureAwait(false);
+                await ((Task)next).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+
             await updates.DisposeAsync().ConfigureAwait(false);
         }
 
@@ -114,7 +140,7 @@ internal static class ChatTurn
     }
 
     /// <summary>Стоит между циклом инструментов и выходом в сеть: видит каждое обращение к модели отдельно.</summary>
-    private sealed class Recorder(ChatTurnRequest request) : DelegatingChatClient(new CheckedChatClient(new Borrowed(request.Client), request.Map))
+    private sealed class Recorder(ChatTurnRequest request, LimitWaiter waiter) : DelegatingChatClient(new CheckedChatClient(new Borrowed(request.Client), request.Map))
     {
         private readonly Dictionary<string, (string Tool, string? Status, string Result)> _tools = [];
         private readonly StringBuilder _partial = new();
@@ -127,26 +153,71 @@ internal static class ChatTurn
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
             Start();
-            var response = await base.GetResponseAsync(ChatContextBuilder.Strip(messages.ToList(), request.Budget), options, cancellationToken).ConfigureAwait(false);
-            Complete(response);
-            return response;
+            var sent = ChatContextBuilder.Strip(messages.ToList(), request.Budget);
+            await waiter.BeforeAsync(Tokens(sent, options), cancellationToken).ConfigureAwait(false);
+            for (var attempt = 0; ; attempt++)
+            {
+                TimeSpan pause;
+                try
+                {
+                    var response = await base.GetResponseAsync(sent, options, cancellationToken).ConfigureAwait(false);
+                    Complete(response);
+                    return response;
+                }
+                catch (Exception ex) when (LimitWaiter.PauseAfter(request.Provider.Classify(ex), attempt) is { } wait)
+                {
+                    pause = wait;
+                }
+
+                await waiter.WaitAsync(pause, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Start();
+            var sent = ChatContextBuilder.Strip(messages.ToList(), request.Budget);
+            await waiter.BeforeAsync(Tokens(sent, options), cancellationToken).ConfigureAwait(false);
             var updates = new List<ChatResponseUpdate>();
-            await foreach (var update in base.GetStreamingResponseAsync(
-                               ChatContextBuilder.Strip(messages.ToList(), request.Budget), options, cancellationToken).ConfigureAwait(false))
+            for (var attempt = 0; ; attempt++)
             {
-                updates.Add(update);
-                _partial.Append(update.Text);
-                yield return update;
-            }
+                TimeSpan pause;
+                await using (var parts = base.GetStreamingResponseAsync(sent, options, cancellationToken).GetAsyncEnumerator(cancellationToken))
+                {
+                    bool any;
+                    try
+                    {
+                        any = await parts.MoveNextAsync().ConfigureAwait(false);
+                        pause = TimeSpan.Zero;
+                    }
+                    // Повторить можно только здесь: дальше ответ уже начал поступать.
+                    catch (Exception ex) when (LimitWaiter.PauseAfter(request.Provider.Classify(ex), attempt) is { } wait)
+                    {
+                        any = false;
+                        pause = wait;
+                    }
 
-            Complete(updates.ToChatResponse());
+                    if (pause == TimeSpan.Zero)
+                    {
+                        for (; any; any = await parts.MoveNextAsync().ConfigureAwait(false))
+                        {
+                            updates.Add(parts.Current);
+                            _partial.Append(parts.Current.Text);
+                            yield return parts.Current;
+                        }
+
+                        Complete(updates.ToChatResponse());
+                        yield break;
+                    }
+                }
+
+                await waiter.WaitAsync(pause, cancellationToken).ConfigureAwait(false);
+            }
         }
+
+        private static int Tokens(List<ChatMessage> messages, ChatOptions? options) =>
+            ChatContextBuilder.Tokens(messages, options?.Instructions, options?.Tools?.OfType<AIFunctionDeclaration>() ?? []);
 
         private void Start()
         {
@@ -202,7 +273,7 @@ internal static class ChatTurn
             if (Requests <= MaxToolRequests)
             {
                 var error = new ProviderError(ProviderErrorKind.BadResponse);
-                return Interrupt(ChatMessageState.Error, error.Message, error.Kind);
+                return Interrupt(ChatMessageState.Error, error.Message, error);
             }
 
             request.Log?.Message(LimitText, ChatMessageState.Stopped, [], null);
@@ -210,12 +281,12 @@ internal static class ChatTurn
         }
 
         /// <summary>То, что успело прийти, остаётся в истории.</summary>
-        public ChatFinished Interrupt(ChatMessageState state, string? error, ProviderErrorKind? kind)
+        public ChatFinished Interrupt(ChatMessageState state, string? error, ProviderError? details)
         {
             var text = _partial.ToString();
             if (text.Length > 0)
                 request.Log?.Message(text, state, [], null);
-            return new ChatFinished(state == ChatMessageState.Stopped ? ChatOutcome.Stopped : ChatOutcome.Error, Clean(text), error, kind, Requests);
+            return new ChatFinished(state == ChatMessageState.Stopped ? ChatOutcome.Stopped : ChatOutcome.Error, Clean(text), error, details?.Kind, Requests) { Details = details };
         }
 
         private string Clean(string text) => MessagePrivacyFilter.Clean(text, request.Map);

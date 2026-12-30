@@ -21,11 +21,35 @@ internal sealed partial class ProviderHttpHandler : DelegatingHandler
     [GeneratedRegex(@"context.{0,3}(length|window|size)|maximum context|too many tokens|prompt is too long|exceeds?.{0,40}context", RegexOptions.IgnoreCase)]
     private static partial Regex ContextText();
 
+    // По этим словам узнаётся только вид лимита; сам текст дальше не идёт.
+    [GeneratedRegex(@"\bper\s+day\b|\b[RT]PD\b", RegexOptions.IgnoreCase)]
+    private static partial Regex PerDay();
+
+    [GeneratedRegex(@"\bper\s+min(ute)?\b|\b[RT]PM\b", RegexOptions.IgnoreCase)]
+    private static partial Regex PerMinute();
+
+    [GeneratedRegex(@"\btokens?\s+per\b|\bTP[MD]\b", RegexOptions.IgnoreCase)]
+    private static partial Regex TokensText();
+
+    [GeneratedRegex(@"\brequests?\s+per\b|\bRP[MD]\b", RegexOptions.IgnoreCase)]
+    private static partial Regex RequestsText();
+
+    [GeneratedRegex(@"\brequest (is )?too large\b", RegexOptions.IgnoreCase)]
+    private static partial Regex TooLargeText();
+
+    [GeneratedRegex(@"\bLimit:?\s+(\d{1,9})\b", RegexOptions.IgnoreCase)]
+    private static partial Regex AllowedText();
+
+    [GeneratedRegex(@"\bRequested:?\s+(\d{1,9})\b", RegexOptions.IgnoreCase)]
+    private static partial Regex RequestedText();
+
     private readonly Uri _address;
     private readonly ProviderSecret _secret;
     private readonly JsonObject _parameters;
+    private readonly ProviderLimits _limits;
+    private readonly TimeProvider _time;
 
-    public ProviderHttpHandler(ChatProviderProfile profile, ProviderSecret secret)
+    public ProviderHttpHandler(ChatProviderProfile profile, ProviderSecret secret, ProviderLimits limits, TimeProvider time)
         : base(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(15) })
     {
         // Повторно, а не только при сохранении: сюда не должен попасть адрес в обход проверок.
@@ -33,6 +57,8 @@ internal sealed partial class ProviderHttpHandler : DelegatingHandler
         ChatProviderProfile.CheckParameters(profile.Parameters);
         _parameters = profile.Parameters;
         _secret = secret;
+        _limits = limits;
+        _time = time;
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -73,6 +99,7 @@ internal sealed partial class ProviderHttpHandler : DelegatingHandler
             response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
+        _limits.Update(response.Headers, _time.GetUtcNow());
         if (response.IsSuccessStatusCode)
             return response;
         using (response)
@@ -86,8 +113,10 @@ internal sealed partial class ProviderHttpHandler : DelegatingHandler
             return new(ProviderErrorKind.Redirect, status);
 
         var (code, text) = await ReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
+        var limit = status is 413 or 429 ? LimitOf(code, text) : null;
         var kind = status switch
         {
+            _ when limit is not null && IsTooLarge(status, code, text, limit) => ProviderErrorKind.TooLarge,
             401 or 403 => ProviderErrorKind.Access,
             429 => ProviderErrorKind.RateLimit,
             _ when code is "context_length_exceeded" || status is 400 or 413 or 422 or 500 && ContextText().IsMatch(text) => ProviderErrorKind.ContextOverflow,
@@ -97,8 +126,23 @@ internal sealed partial class ProviderHttpHandler : DelegatingHandler
             >= 500 => ProviderErrorKind.ServerFailure,
             _ => ProviderErrorKind.Rejected
         };
-        return new(kind, status, code, kind == ProviderErrorKind.RateLimit ? RetryAfter(response) : null);
+        return new(kind, status, code, kind == ProviderErrorKind.RateLimit ? RetryAfter(response) : null,
+            kind is ProviderErrorKind.RateLimit or ProviderErrorKind.TooLarge ? limit : null);
     }
+
+    private ProviderLimit LimitOf(string? code, string text)
+    {
+        static int? Number(Match match) => match.Success ? int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+        LimitUnit? unit = TokensText().IsMatch(text) ? LimitUnit.Tokens : RequestsText().IsMatch(text) ? LimitUnit.Requests
+            : _limits.State is { Requests: 0 } ? LimitUnit.Requests : _limits.State is { Tokens: 0 } ? LimitUnit.Tokens : null;
+        LimitPeriod? period = PerDay().IsMatch(text) ? LimitPeriod.Day : PerMinute().IsMatch(text) ? LimitPeriod.Minute : null;
+        return new(period, unit, Number(AllowedText().Match(text)), Number(RequestedText().Match(text)), code is "insufficient_quota");
+    }
+
+    /// <summary>Такой запрос не пройдёт и с нетронутым лимитом. 413 бывает и от размера тела: тогда о лимите в ответе ни слова.</summary>
+    private static bool IsTooLarge(int status, string? code, string text, ProviderLimit limit) =>
+        limit.Requested > limit.Allowed
+        || (status == 413 ? code is "rate_limit_exceeded" || TokensText().IsMatch(text) : TooLargeText().IsMatch(text));
 
     /// <returns>Короткий код и текст: текст нужен только для распознавания и дальше не идёт.</returns>
     private async Task<(string? Code, string Text)> ReadErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
@@ -127,9 +171,17 @@ internal sealed partial class ProviderHttpHandler : DelegatingHandler
         code is not null && ShortCode().IsMatch(code) && !AiPersonalFormats.IsMatch(code)
         && (string.IsNullOrEmpty(_secret.ApiKey) || !_secret.ApiKey.Contains(code, StringComparison.OrdinalIgnoreCase)) ? code : null;
 
-    private static int? RetryAfter(HttpResponseMessage response)
+    private int? RetryAfter(HttpResponseMessage response)
     {
-        var wait = response.Headers.RetryAfter is { } header ? header.Delta ?? header.Date - DateTimeOffset.UtcNow : null;
+        var wait = response.Headers.RetryAfter is { } header ? header.Delta ?? header.Date - _time.GetUtcNow() : null;
+        if (wait is null && _limits.State is { } state)
+        {
+            // Ждать нужно тот лимит, который исчерпан. Если ни один не на нуле, запросу не хватило токенов.
+            var requests = state.Requests == 0 ? state.RequestsReset : null;
+            var tokens = state.Tokens == 0 || requests is null ? state.TokensReset : null;
+            wait = requests > tokens ? requests : tokens ?? requests;
+        }
+
         return wait is { } time ? (int)Math.Clamp(Math.Ceiling(time.TotalSeconds), 1, 86_400) : null;
     }
 }

@@ -27,7 +27,8 @@ public sealed class ChatSession
 /// SQL из текста ответа никогда не выполняется: к базе ведут только инструменты и подтверждение пользователя.
 /// </summary>
 public sealed class ChatOrchestrator(
-    ChatProviderRegistry registry, ChatProviderStore providers, ChatStore chats, AiAccess access, IAiToolService tools, IAiQueryService queries)
+    ChatProviderRegistry registry, ChatProviderStore providers, ChatStore chats, AiAccess access, IAiToolService tools, IAiQueryService queries,
+    TimeProvider? time = null)
 {
     /// <summary>Новый диалог. Подключение к базе потом не меняется.</summary>
     /// <param name="connection">Имя разрешённого подключения; null — без базы.</param>
@@ -93,6 +94,7 @@ public sealed class ChatOrchestrator(
             var request = new ChatTurnRequest(provider, client, session.Placeholders, rules, context.Messages, budget)
             {
                 Tools = chatTools,
+                Time = time ?? TimeProvider.System,
                 Log = new Log(chats, chat.Id, profile, session.Placeholders)
             };
             await foreach (var item in ChatTurn.RunAsync(request, cancellationToken).ConfigureAwait(false))

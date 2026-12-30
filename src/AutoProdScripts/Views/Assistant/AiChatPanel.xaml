@@ -103,6 +103,7 @@
           <Button x:Name="PreviewButton" DockPanel.Dock="Right" Content="Что уйдёт?" Click="Preview_Click" Margin="6,0" Padding="6,4"
                   VerticalAlignment="Top" Style="{StaticResource ToolbarButton}" ToolTip="Показать текст, который получит модель"/>
           <StackPanel>
+            <TextBlock x:Name="WaitingText" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{DynamicResource FgInfoBrush}"/>
             <TextBlock x:Name="DestinationText" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource FgMutedBrush}"/>
             <TextBlock x:Name="RemainingText" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource FgMutedBrush}"/>
           </StackPanel>

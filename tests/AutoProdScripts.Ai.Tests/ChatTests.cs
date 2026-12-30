@@ -28,6 +28,7 @@ public sealed class ChatTests : IAsyncLifetime
     private readonly MemorySecrets _secrets = new();
     private readonly DbConnectionProfile _connection;
     private readonly Confirmation _confirmation = new();
+    private readonly InstantTime _time = new();
     private readonly OpenAiCompatibleProvider _provider = new();
     private readonly Queue<Func<FakeRequest, FakeReply>> _script = new();
     private readonly AiQueryService _queries;
@@ -76,7 +77,7 @@ public sealed class ChatTests : IAsyncLifetime
         var providers = new ChatProviderStore(Path.Combine(_box.Directory, "ai-providers.json"), _secrets);
         var chats = new ChatStore(_box.History);
         var tools = new AiToolService(_box.Access, _box.History);
-        return (providers, chats, new ChatOrchestrator(registry ?? new ChatProviderRegistry(_provider), providers, chats, _box.Access, tools, _queries));
+        return (providers, chats, new ChatOrchestrator(registry ?? new ChatProviderRegistry(_provider), providers, chats, _box.Access, tools, _queries, _time));
     }
 
     private ChatProviderProfile Add(string name, string address, ChatApi api = ChatApi.ChatCompletions, bool verified = true, int? context = null)
@@ -332,15 +333,70 @@ public sealed class ChatTests : IAsyncLifetime
     [Theory]
     [InlineData(401, ProviderErrorKind.Access)]
     [InlineData(404, ProviderErrorKind.NotFound)]
+    [InlineData(413, ProviderErrorKind.TooLarge)]
     [InlineData(429, ProviderErrorKind.RateLimit)]
     public async Task ServerErrorIsShownWithoutBody(int status, ProviderErrorKind kind)
     {
         var session = Dialog();
-        _script.Enqueue(_ => FakeReply.Error(status, "code_x", "текст сервера " + AiPeopleDatabases.Iin + Key));
+        _server.Reply = _ => FakeReply.Error(status, "code_x", "текст сервера, tokens per minute " + AiPeopleDatabases.Iin + Key);
         var (finished, _) = await SendAsync(session, "Вопрос");
         Assert.Equal((ChatOutcome.Error, kind), (finished.Reason, finished.ErrorKind!.Value));
         Assert.DoesNotContain("текст сервера", finished.Error);
         NoLeaks(finished.Error!);
+    }
+
+    [Fact]
+    public async Task LimitRepeatsOnlyModelRequest()
+    {
+        FakeReply Refuse(FakeRequest _) => new(429, """{"error":{"code":"rate_limit_exceeded","message":"x"}}""") { Headers = { ["Retry-After"] = "4" } };
+        var session = Dialog();
+        _script.Enqueue(Refuse);
+        Reply(null, Query("SELECT COUNT(*) AS N FROM dbo.Patient"));
+        _script.Enqueue(Refuse);
+        _script.Enqueue(Refuse);
+        Reply("Готово");
+
+        var (finished, events) = await SendAsync(session, "Сколько пациентов?");
+
+        Assert.Equal((ChatOutcome.Done, 2), (finished.Reason, finished.Requests));
+        Assert.Equal(TimeSpan.FromSeconds(12), _time.Waited);
+        Assert.Equal([4, 3, 2, 1, 0], events.OfType<ChatWaiting>().Take(5).Select(w => w.Seconds));
+        // Запрос к базе подтверждён и выполнен один раз, его ответ ушёл во всех повторах.
+        Assert.Single(_confirmation.Asked);
+        Assert.Single(_box.History.Calls(session.Id));
+        Assert.Equal(5, _server.Requests.Count);
+        Assert.All(_server.Requests.Skip(2), r => Assert.Single(ToolAnswers(r)));
+        Assert.Equal(2, _chats.Messages(session.Id).Count(m => m.Author == ChatAuthor.Assistant));
+    }
+
+    [Fact]
+    public async Task LongLimitIsShownAtOnce()
+    {
+        _server.Reply = _ => new FakeReply(429, """{"error":{"message":"on tokens per day (TPD): Limit 200000, Used 199000, Requested 5000"}}""") { Headers = { ["Retry-After"] = "1800" } };
+        var (finished, events) = await SendAsync(Dialog(), "Вопрос");
+        Assert.Contains("дневной лимит токенов", finished.Error);
+        Assert.Contains("30 мин", finished.Error);
+        Assert.Empty(events.OfType<ChatWaiting>());
+        Assert.Single(_server.Requests);
+    }
+
+    [Fact]
+    public async Task AbandonedWaitReleasesDialog()
+    {
+        _script.Enqueue(_ => new FakeReply(429, "{}") { Headers = { ["Retry-After"] = "60" } });
+        var chat = new ChatOrchestrator(new ChatProviderRegistry(_provider), _providers, _chats, _box.Access, new AiToolService(_box.Access, _box.History), _queries);
+        var session = Dialog();
+        var waited = false;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await foreach (var item in chat.SendAsync(session, new ChatDraft("Вопрос")))
+        {
+            if (waited = item is ChatWaiting)
+                break;
+        }
+
+        Assert.True(waited);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20));
+        Assert.Equal(ChatOutcome.Done, (await SendAsync(session, "Ещё")).Finished.Reason);
     }
 
     [Fact]

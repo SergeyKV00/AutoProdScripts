@@ -36,13 +36,21 @@ public enum CapabilityState
     Declared,
     Documented,
     Verified,
-    Failed
+    Failed,
+
+    /// <summary>До этого не дошло: проверку прервали, например из-за лимита. О модели это ничего не говорит.</summary>
+    NotChecked
 }
 
 public sealed record CapabilityCheck(ChatCapability Capability, CapabilityState State, DateTimeOffset At, string? Reason = null);
 
 /// <param name="Fingerprint">Для каких настроек получен результат; при других он не действует.</param>
-public sealed record ModelCheck(string Model, string Fingerprint, IReadOnlyList<CapabilityCheck> Items);
+public sealed record ModelCheck(string Model, string Fingerprint, IReadOnlyList<CapabilityCheck> Items)
+{
+    /// <summary>Проверку прервали: её можно продолжить.</summary>
+    [JsonIgnore]
+    public bool IsUnfinished => Items.Any(i => i.State == CapabilityState.NotChecked);
+}
 
 /// <summary>Подключение к модели. Ключ и значения заголовков здесь не хранятся.</summary>
 public sealed class ChatProviderProfile
@@ -105,10 +113,12 @@ public sealed class ChatProviderProfile
     public ModelCheck? CheckOf(string model, string adapterVersion) =>
         Checks.FirstOrDefault(c => c.Model == model && c.Fingerprint == Fingerprint(model, adapterVersion));
 
+    public static IReadOnlyList<ChatCapability> DatabaseChains { get; } =
+        [ChatCapability.ToolChain, ChatCapability.ToolChainStreaming, ChatCapability.ToolChainLongContext];
+
     /// <summary>Базу можно открыть только модели, которая прошла все виды цепочки.</summary>
     public bool AllowsDatabase(string model, string adapterVersion) => CheckOf(model, adapterVersion) is { } check
-        && new[] { ChatCapability.ToolChain, ChatCapability.ToolChainStreaming, ChatCapability.ToolChainLongContext }
-            .All(c => check.Items.Any(i => i.Capability == c && i.State == CapabilityState.Verified));
+        && DatabaseChains.All(c => check.Items.Any(i => i.Capability == c && i.State == CapabilityState.Verified));
 
     /// <exception cref="InvalidOperationException">Текст — для пользователя.</exception>
     public static string NormalizeAddress(string? address)

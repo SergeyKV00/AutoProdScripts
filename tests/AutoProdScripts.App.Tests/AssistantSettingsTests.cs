@@ -125,6 +125,37 @@ public sealed class AssistantSettingsTests(AiPeopleDatabases db)
     });
 
     [Fact]
+    public Task ProbeShowsWaitingAndContinues() => Ui.Run(async () =>
+    {
+        await using var box = new ChatBox();
+        box.AddModel();
+        var questions = new List<string>();
+        var editor = Providers(box);
+        editor.Ask = q => { questions.Add(q); return true; };
+        FakeReply Refuse(string seconds) => new(429, """{"error":{"message":"on requests per day (RPD)"}}""") { Headers = { ["Retry-After"] = seconds } };
+
+        // Короткий лимит: отсчёт, остановка сразу.
+        box.Reply("Ответ");
+        box.Script.Enqueue(_ => Refuse("60"));
+        var probe = editor.ProbeAsync();
+        await Ui.Until(() => Status(editor).StartsWith("Лимит сервиса, продолжу через "), "отсчёт");
+        Click(editor, "CancelButton");
+        await probe.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains("Остановлено", Status(editor));
+        Assert.Contains("не закончена", Part<TextBlock>(editor, "ChecksTitle").Text);
+
+        // Дневной: останавливается сама; следующий запуск — продолжение.
+        box.Script.Enqueue(_ => Refuse("900"));
+        await editor.ProbeAsync();
+        Assert.Contains("Продолжение", questions[1]);
+        Assert.Contains("дневной лимит запросов", Status(editor));
+        Assert.Contains("продолжится", Status(editor));
+        var cells = Part<Grid>(editor, "ChecksGrid").Children.OfType<TextBlock>().Select(t => t.Text).ToList();
+        Assert.Equal(8, cells.Count(t => t == "не проверено"));
+        Assert.Contains("да", cells);
+    });
+
+    [Fact]
     public Task DamagedProvidersFileIsKept() => Ui.Run(async () =>
     {
         await using var box = new ChatBox();

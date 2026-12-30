@@ -101,6 +101,9 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
 
     public bool IsBusy => _busy;
 
+    /// <summary>Отсчёт до повтора, если сервис отказал по лимиту; пусто — ждать нечего.</summary>
+    public string WaitingText { get; private set; } = string.Empty;
+
     /// <summary>Текст с заменами, который ждёт решения пользователя.</summary>
     public ChatPreview? Preview { get; private set; }
 
@@ -579,6 +582,9 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
                             MarkVisible(message.VisibleFrom);
                             ClearDraft();
                             break;
+                        case ChatWaiting waiting:
+                            ShowWaiting(waiting.Text);
+                            break;
                         case ChatToolStarted started:
                             answer?.Complete();
                             answer = null;
@@ -624,6 +630,7 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
             answer?.Complete();
             _stop.Dispose();
             _stop = null;
+            ShowWaiting(string.Empty);
             Finish(created && !sent);
             SetBusy(false);
         }
@@ -649,6 +656,12 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
             }
         }, CancellationToken.None);
         return channel.Reader;
+    }
+
+    private void ShowWaiting(string text)
+    {
+        WaitingText = text;
+        Raise(nameof(WaitingText));
     }
 
     private void ShowOutcome(ChatFinished finished)

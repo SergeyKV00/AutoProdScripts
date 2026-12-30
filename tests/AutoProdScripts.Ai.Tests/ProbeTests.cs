@@ -42,7 +42,7 @@ public sealed partial class ProbeTests : IAsyncLifetime
         if (change?.Invoke(question, results) is { } broken)
             return broken;
         if (question.Contains("1 до 1000"))
-            return new FakeReply(200, FakeAnswers.ChatChunk(new { role = "assistant", content = "один " }), "text/event-stream") { Hang = true };
+            return new FakeReply(200, FakeAnswers.ChatChunk(new { role = "assistant", content = "один " }) + FakeAnswers.ChatChunk(new { content = "два " }), "text/event-stream") { Hang = true };
         if (question.Contains("поле sum"))
             return FakeAnswers.For(request, """{"sum":4}""");
         if (question.Contains("одновременно"))
@@ -77,7 +77,7 @@ public sealed partial class ProbeTests : IAsyncLifetime
     }
 
     private async Task<Dictionary<ChatCapability, CapabilityCheck>> RunAsync() =>
-        (await new ChatProviderProbe(_registry, _store).RunAsync(_profile.Id, "m")).Items.ToDictionary(i => i.Capability);
+        (await new ChatProviderProbe(_registry, _store).RunAsync(_profile.Id, "m")).Check.Items.ToDictionary(i => i.Capability);
 
     private bool Allowed => _store.Find(_profile.Id)!.AllowsDatabase("m", _registry.Get(_profile.Kind).Version);
 

@@ -167,6 +167,35 @@ public sealed class ChatViewModelTests(AiPeopleDatabases db)
     });
 
     [Fact]
+    public Task LimitIsCountedDownAndAnswerArrives() => Ui.Run(async () =>
+    {
+        await using var box = new ChatBox();
+        box.AddModel();
+        FakeReply Refuse(string seconds) => new(429, "{}") { Headers = { ["Retry-After"] = seconds } };
+        box.Script.Enqueue(_ => Refuse("1"));
+        box.Reply("Ответ после паузы");
+        var shown = new List<string>();
+        box.Model.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ChatViewModel.WaitingText))
+                shown.Add(box.Model.WaitingText);
+        };
+        await box.SendAsync("Привет");
+        Assert.Equal("Лимит сервиса, продолжу через 1 с", shown[0]);
+        Assert.Empty(box.Model.WaitingText);
+        Assert.Equal("Ответ после паузы", box.Model.Items.OfType<ChatMessageItem>().Last().Text);
+        Assert.Empty(box.Notices);
+
+        box.Script.Enqueue(_ => Refuse("60"));
+        var sending = box.SendAsync("Ещё");
+        await Ui.Until(() => box.Model.WaitingText.Length > 0, "отсчёт");
+        box.Model.Stop();
+        await sending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Ответ остановлен.", Assert.Single(box.Notices));
+        Assert.Empty(box.Model.WaitingText);
+    });
+
+    [Fact]
     public Task PersonalDataWaitsForApproval() => Ui.Run(async () =>
     {
         await using var box = new ChatBox();

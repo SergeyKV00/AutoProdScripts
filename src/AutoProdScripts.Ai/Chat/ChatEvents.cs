@@ -41,6 +41,13 @@ public sealed record ChatToolStarted(string Tool, string Arguments = "{}") : Cha
 /// <param name="Result">Ровно то, что получила модель, JSON.</param>
 public sealed record ChatToolFinished(string Tool, string? Status, string? Result = null) : ChatEvent;
 
+/// <summary>Сервис отказал по лимиту: приложение само ждёт и повторит запрос к модели. Приходит каждую секунду.</summary>
+/// <param name="Seconds">0 — ожидание закончилось.</param>
+public sealed record ChatWaiting(int Seconds) : ChatEvent
+{
+    public string Text => Seconds > 0 ? $"Лимит сервиса, продолжу через {Seconds} с" : string.Empty;
+}
+
 public enum ChatOutcome
 {
     Done,
@@ -53,4 +60,7 @@ public enum ChatOutcome
 
 /// <param name="Text">Обезличенный текст последнего сообщения модели.</param>
 /// <param name="Requests">Сколько раз обращались к модели.</param>
-public sealed record ChatFinished(ChatOutcome Reason, string Text, string? Error, ProviderErrorKind? ErrorKind, int Requests) : ChatEvent;
+public sealed record ChatFinished(ChatOutcome Reason, string Text, string? Error, ProviderErrorKind? ErrorKind, int Requests) : ChatEvent
+{
+    public ProviderError? Details { get; init; }
+}
