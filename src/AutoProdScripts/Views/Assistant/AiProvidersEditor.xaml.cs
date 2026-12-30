@@ -115,6 +115,8 @@ public partial class AiProvidersEditor : UserControl
 
         NameBox.Text = profile.Name;
         AddressBox.Text = profile.Address;
+        // Протокол выбирают только у адресов с API OpenAI.
+        ApiLabel.Visibility = ApiBox.Visibility = profile.Kind == OpenAiCompatibleProvider.KindName ? Visibility.Visible : Visibility.Collapsed;
         ApiBox.SelectedIndex = profile.Api == ChatApi.Responses ? 1 : 0;
         KeyBox.Clear();
         HeadersBox.Clear();

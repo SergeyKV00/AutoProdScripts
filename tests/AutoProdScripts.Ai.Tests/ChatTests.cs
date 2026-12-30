@@ -77,12 +77,12 @@ public sealed class ChatTests : IAsyncLifetime
         var providers = new ChatProviderStore(Path.Combine(_box.Directory, "ai-providers.json"), _secrets);
         var chats = new ChatStore(_box.History);
         var tools = new AiToolService(_box.Access, _box.History);
-        return (providers, chats, new ChatOrchestrator(registry ?? new ChatProviderRegistry(_provider), providers, chats, _box.Access, tools, _queries, _time));
+        return (providers, chats, new ChatOrchestrator(registry ?? ChatProviderRegistry.CreateDefault(_time), providers, chats, _box.Access, tools, _queries, _time));
     }
 
-    private ChatProviderProfile Add(string name, string address, ChatApi api = ChatApi.ChatCompletions, bool verified = true, int? context = null)
+    private ChatProviderProfile Add(string name, string address, ChatApi api = ChatApi.ChatCompletions, bool verified = true, int? context = null, bool gemini = false)
     {
-        var profile = _providers.Save(new ChatProviderProfile { Name = name, Address = address, Model = "m", Api = api, ContextSize = context },
+        var profile = _providers.Save(new ChatProviderProfile { Name = name, Address = address, Model = "m", Api = api, ContextSize = context, Kind = gemini ? GeminiProvider.KindName : OpenAiCompatibleProvider.KindName },
             new ProviderSecret { ApiKey = Key });
         _providers.GiveConsent(profile.Id);
         if (verified)
@@ -118,7 +118,7 @@ public sealed class ChatTests : IAsyncLifetime
         return (Assert.IsType<ChatFinished>(events[^1]), events);
     }
 
-    private static List<string> ToolAnswers(FakeRequest request) => (request.Json["messages"] ?? request.Json["input"])!.AsArray()
+    private static List<string> ToolAnswers(FakeRequest request) => FakeGemini.Is(request) ? FakeGemini.Results(request.Json) : (request.Json["messages"] ?? request.Json["input"])!.AsArray()
         .Where(m => (string?)m!["role"] == "tool" || (string?)m["type"] == "function_call_output")
         .Select(m => (string)(m!["content"] ?? m["output"])!).ToList();
 
@@ -140,11 +140,12 @@ public sealed class ChatTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(ChatApi.ChatCompletions)]
-    [InlineData(ChatApi.Responses)]
-    public async Task WholeScenario(ChatApi api)
+    [InlineData(ChatApi.ChatCompletions, false)]
+    [InlineData(ChatApi.Responses, false)]
+    [InlineData(ChatApi.ChatCompletions, true)]
+    public async Task WholeScenario(ChatApi api, bool gemini)
     {
-        var session = Dialog(Add("Протокол", _server.Address, api));
+        var session = Dialog(Add("Протокол", _server.Address, api, gemini: gemini));
         session.Placeholders.Hide("Ромашка");
         Reply("Ищу таблицу.", Tool("search_objects", new { namePart = "Patient" }));
         Reply(null, Tool("describe_table", new { schema = "dbo", name = "Patient" }));
@@ -433,6 +434,47 @@ public sealed class ChatTests : IAsyncLifetime
         Assert.Equal(remaining - 1, _box.History.Calls(session.Id)[^1].RemainingQueries);
         Assert.Equal(_connection.Id, _chats.Find(session.Id)!.ConnectionId);
         NoLeaks(other.Traffic.Replace(Key, ""));
+    }
+
+    [Fact]
+    public async Task GeminiContinuesForeignAndRestoredDialog()
+    {
+        // Начала другая модель: подписи у её вызовов нет.
+        var session = Dialog();
+        Reply(null, Tool("search_objects", new { namePart = "Patient" }), Tool("get_relationships", new { table = "dbo.Patient" }));
+        Reply("Нашёл");
+        await SendAsync(session, "Найди");
+
+        await using var google = new FakeServer(r => _script.Count > 0 ? _script.Dequeue()(r) : FakeAnswers.For(r, "Готово"));
+        _chat.SetModel(session, Add("Google", google.Address, gemini: true).Id, "m");
+        Reply("Смотрю.", Tool("describe_table", new { schema = "dbo", name = "Patient" }));
+        _script.Enqueue(_ => FakeGemini.Error(429, "RESOURCE_EXHAUSTED", "x", new { retryDelay = "7s" }));
+        Reply(null, Query("SELECT COUNT(*) AS N FROM dbo.Patient"));
+        var (finished, events) = await SendAsync(session, "Продолжай");
+        Assert.Equal((ChatOutcome.Done, "Готово"), (finished.Reason, finished.Text));
+        Assert.Equal(TimeSpan.FromSeconds(7), _time.Waited);
+        Assert.Equal(7, events.OfType<ChatWaiting>().First().Seconds);
+        Assert.Single(_confirmation.Asked);
+        var calls = FakeGemini.Calls(google.Requests[^1].Json);
+        Assert.Equal([true, true, false, false], calls.Select(c => (string?)c["thoughtSignature"] == FakeGemini.Foreign));
+
+        // После перезапуска подписей нет и у своих вызовов: на диск они не пишутся.
+        (_providers, _chats, _chat) = Open();
+        session = _chat.Open(session.Id);
+        Assert.Equal(ChatOutcome.Done, (await SendAsync(session, "Ещё")).Finished.Reason);
+        calls = FakeGemini.Calls(google.Requests[^1].Json);
+        Assert.Equal(4, calls.Count);
+        Assert.All(calls, c => Assert.Equal(FakeGemini.Foreign, (string?)c["thoughtSignature"]));
+        Assert.All(google.Requests, r => Assert.DoesNotContain(Key, r.Path));
+        foreach (var file in Directory.GetFiles(_box.Directory))
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            Assert.DoesNotContain(FakeGemini.Signature("")[..8], Encoding.UTF8.GetString(copy.ToArray()));
+        }
+
+        NoLeaks(google.Traffic.Replace(Key, ""));
     }
 
     [Fact]

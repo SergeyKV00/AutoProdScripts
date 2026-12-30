@@ -61,7 +61,9 @@ public sealed class ChatProviderProfile
         "model", "messages", "input", "tools", "stream", "store",
         // Другая модель, чужая история, встроенные инструменты и поиск в интернете.
         "models", "instructions", "tool_choice", "functions", "function_call", "previous_response_id", "conversation", "prompt",
-        "background", "stream_options", "include", "plugins", "web_search_options"
+        "background", "stream_options", "include", "plugins", "web_search_options",
+        // То же у Gemini.
+        "contents", "systemInstruction", "system_instruction", "toolConfig", "tool_config", "cachedContent", "cached_content"
     };
 
     private static readonly HashSet<string> ReservedHeaders = new(StringComparer.OrdinalIgnoreCase)

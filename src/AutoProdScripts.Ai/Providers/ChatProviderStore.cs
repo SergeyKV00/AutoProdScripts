@@ -65,7 +65,7 @@ public sealed class ChatProviderStore
     {
         var copy = profile.Clone();
         copy.Name = copy.Name.Trim();
-        copy.Model = copy.Model.Trim();
+        copy.Model = copy.Kind == GeminiProvider.KindName ? GeminiProvider.NormalizeModel(copy.Model) : copy.Model.Trim();
         copy.Address = ChatProviderProfile.NormalizeAddress(copy.Address);
         if (copy.Name.Length == 0)
             throw new InvalidOperationException("Укажите название подключения.");

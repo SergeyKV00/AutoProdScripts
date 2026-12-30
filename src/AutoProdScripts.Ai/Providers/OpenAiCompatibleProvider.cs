@@ -66,31 +66,8 @@ public sealed class OpenAiCompatibleProvider(TimeProvider? time = null) : IChatP
         return new ProviderModel(id.GetString()!, Number("context_length") ?? Number("context_window"), parameters);
     }
 
-    public ProviderError Classify(Exception exception)
-    {
-        for (var ex = exception; ex is not null; ex = ex.InnerException)
-        {
-            switch (ex)
-            {
-                case ProviderException provider:
-                    return provider.Error;
-                case HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }:
-                    return new(ProviderErrorKind.Certificate);
-                case HttpIOException or HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded }:
-                    return new(ProviderErrorKind.Interrupted);
-                case HttpRequestException:
-                    return new(ProviderErrorKind.Unavailable);
-                case IOException:
-                    return new(ProviderErrorKind.Interrupted);
-                case OperationCanceledException or TimeoutException:
-                    return new(ProviderErrorKind.Timeout);
-                case ClientResultException { Status: > 0 } result:
-                    return new(ProviderErrorKind.Rejected, result.Status);
-            }
-        }
-
-        return new(ProviderErrorKind.BadResponse);
-    }
+    public ProviderError Classify(Exception exception) => ProviderErrors.Classify(exception,
+        ex => ex is ClientResultException { Status: > 0 } result ? new ProviderError(ProviderErrorKind.Rejected, result.Status) : null);
 
     private HttpClient CreateHttp(ChatProviderProfile profile, ProviderSecret secret, ProviderLimits limits) =>
         new(new ProviderHttpHandler(profile, secret, limits, time ?? TimeProvider.System)) { Timeout = Timeout.InfiniteTimeSpan };

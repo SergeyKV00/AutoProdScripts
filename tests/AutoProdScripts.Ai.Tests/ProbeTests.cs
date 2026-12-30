@@ -67,6 +67,12 @@ public sealed partial class ProbeTests : IAsyncLifetime
 
     private static (string Rules, string Question, List<string> Results) Read(JsonObject json)
     {
+        if (json["contents"] is JsonArray contents)
+        {
+            return (string.Concat(json["systemInstruction"]?["parts"]?.AsArray().Select(p => (string?)p!["text"]) ?? []),
+                (string)contents[0]!["parts"]![0]!["text"]!, FakeGemini.Results(json).Select(r => Codes().Match(r).Value).ToList());
+        }
+
         var items = (json["messages"] ?? json["input"])!.AsArray();
         string Text(JsonNode? content) => content is JsonArray parts ? string.Concat(parts.Select(p => (string?)p!["text"])) : (string?)content ?? "";
         var rules = (string?)json["instructions"] ?? Text(items.FirstOrDefault(m => (string?)m!["role"] is "system" or "developer")?["content"]);
@@ -98,6 +104,46 @@ public sealed partial class ProbeTests : IAsyncLifetime
         Assert.All(items.Values, i => Assert.True(i.State == CapabilityState.Verified, $"{i.Capability}: {i.Reason}"));
         Assert.True(Allowed);
         Assert.All(_server.Requests, r => Assert.DoesNotContain("db_execute_readonly\"", string.Concat(r.Json["tools"]?.AsArray().Select(t => t!.ToJsonString()) ?? [])));
+    }
+
+    [Fact]
+    public async Task GeminiPassesEverythingWithSignatures()
+    {
+        _profile.Kind = GeminiProvider.KindName;
+        _profile.Model = "models/m";
+        Assert.Equal("m", _store.Save(_profile, null).Model);
+        _server.Reply = r => Honest(r, (question, _) => question.Contains("1 до 1000")
+            ? new FakeReply(200, string.Concat(new[] { "один ", "два " }.Select(t => FakeGemini.Sse(FakeGemini.Chunk([FakeGemini.Text(t)])))), "text/event-stream") { Hang = true } : null);
+
+        await new ChatProviderProbe(_registry, _store).RunAsync(_profile.Id, "m");
+        Assert.Equal(4, _server.Requests.Count);
+        Assert.True(Allowed);
+        var items = await RunAsync();
+        Assert.All(items.Values, i => Assert.True(i.State == CapabilityState.Verified, $"{i.Capability}: {i.Reason}"));
+        Assert.DoesNotContain(FakeGemini.Signature("")[..8], File.ReadAllText(Path.Combine(_directory, "ai-providers.json")));
+    }
+
+    /// <summary>Совместимый с OpenAI адрес Google: подпись лежит в extra_content, и SDK её теряет.</summary>
+    [Fact]
+    public async Task CompatibleGoogleAddressAdvisesGeminiProfile()
+    {
+        var signed = 0;
+        _server.Reply = r =>
+        {
+            var calls = r.Json["messages"]!.AsArray().SelectMany(m => m!["tool_calls"]?.AsArray() ?? []).ToList();
+            if (calls.Any(c => c!["extra_content"] is null))
+                return new FakeReply(400, "[" + FakeGemini.Error(400, "INVALID_ARGUMENT", FakeGemini.SignatureError).Body + "]");
+            var reply = Honest(r);
+            var body = reply.Body.Replace("\"type\":\"function\"", "\"extra_content\":{\"google\":{\"thought_signature\":\"cG9kcGlz\"}},\"type\":\"function\"");
+            signed += body == reply.Body ? 0 : 1;
+            return reply with { Body = body };
+        };
+
+        var result = await new ChatProviderProbe(_registry, _store).RunAsync(_profile.Id, "m");
+        Assert.Equal((1, 2), (signed, _server.Requests.Count));
+        var item = Assert.Single(result.Check.Items);
+        Assert.Equal(CapabilityState.Failed, item.State);
+        Assert.Contains("профиль «Gemini»", item.Reason);
     }
 
     [Theory]

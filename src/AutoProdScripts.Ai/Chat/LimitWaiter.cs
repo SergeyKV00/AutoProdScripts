@@ -19,7 +19,9 @@ internal sealed class LimitWaiter(ProviderLimits? limits, TimeProvider time, Act
     /// <returns>null — повторять бесполезно или слишком долго.</returns>
     public static TimeSpan? PauseAfter(ProviderError error, int attempt)
     {
-        if (error.Kind != ProviderErrorKind.RateLimit || error.Limit is { NoQuota: true } || attempt >= Pauses.Length)
+        if (error.Kind != ProviderErrorKind.RateLimit || error.Limit is { NoQuota: true }
+            // Дневной лимит без срока: частые повторы его не вернут.
+            || error is { Limit.Period: LimitPeriod.Day, RetryAfterSeconds: null } || attempt >= Pauses.Length)
             return null;
         var pause = TimeSpan.FromSeconds(error.RetryAfterSeconds ?? Pauses[attempt]);
         return pause <= MaxWait ? pause : null;

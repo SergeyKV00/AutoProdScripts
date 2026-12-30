@@ -212,7 +212,8 @@ public sealed class ChatProviderProbe(ChatProviderRegistry registry, ChatProvide
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (finished.Details is { Kind: not (ProviderErrorKind.ToolFormat or ProviderErrorKind.ContextOverflow
-                or ProviderErrorKind.BadResponse or ProviderErrorKind.Rejected or ProviderErrorKind.TooLarge) } error)
+                or ProviderErrorKind.BadResponse or ProviderErrorKind.Rejected or ProviderErrorKind.TooLarge
+                or ProviderErrorKind.MissingSignature or ProviderErrorKind.UnsupportedParameter) } error)
                 throw new ProviderException(error);
         }
 

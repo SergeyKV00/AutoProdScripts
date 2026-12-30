@@ -61,7 +61,7 @@ public sealed class ProviderTests : IAsyncLifetime
     [Fact]
     public void PresetsAreReadAndValid()
     {
-        Assert.Equal(["openai", "groq", "openrouter", "ollama", "custom"], ProviderPreset.All.Select(p => p.Id));
+        Assert.Equal(["openai", "groq", "openrouter", "gemini", "ollama", "custom"], ProviderPreset.All.Select(p => p.Id));
         foreach (var preset in ProviderPreset.All.Where(p => p.Id != "custom"))
             Assert.Equal(preset.Address, _store.Save(preset.CreateProfile(), null).Address);
         Assert.Equal(ChatApi.Responses, ProviderPreset.All[0].Api);
@@ -159,6 +159,21 @@ public sealed class ProviderTests : IAsyncLifetime
         // Без автоповторов; по переадресации никто не пошёл.
         Assert.Equal(2, _server.Requests.Count);
         Assert.Empty(other.Requests);
+    }
+
+    [Theory]
+    [InlineData("""{"error":{"code":"unsupported_parameter","message":"текст сервера"}}""", ProviderErrorKind.UnsupportedParameter)]
+    [InlineData("""{"error":{"message":"Unrecognized request argument supplied: x текст сервера"}}""", ProviderErrorKind.UnsupportedParameter)]
+    [InlineData("""{"error":{"message":"The model `x` does not exist текст сервера"}}""", ProviderErrorKind.NotFound)]
+    [InlineData("""{"error":{"message":"Incorrect API key provided текст сервера"}}""", ProviderErrorKind.Access)]
+    [InlineData("""[{"error":{"code":400,"message":"Function call is missing a thought_signature текст сервера","status":"INVALID_ARGUMENT"}}]""", ProviderErrorKind.MissingSignature)]
+    public async Task ReasonOfRefusalIsRecognised(string body, ProviderErrorKind kind)
+    {
+        _server.Reply = _ => new FakeReply(400, body);
+        var error = await FailAsync(Profile());
+        Assert.Equal(kind, error.Kind);
+        Assert.DoesNotContain("текст сервера", error.Message);
+        Assert.Equal(kind == ProviderErrorKind.MissingSignature, error.Message.Contains("профиль «Gemini»"));
     }
 
     [Fact]

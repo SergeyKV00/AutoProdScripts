@@ -80,6 +80,28 @@ public sealed class AssistantSettingsTests(AiPeopleDatabases db)
         }
     });
 
+    [Fact]
+    public Task GeminiPresetHasNoProtocolChoice() => Ui.Run(async () =>
+    {
+        await using var box = new ChatBox();
+        box.Server.Reply = _ => new FakeReply(200, """{"models":[{"name":"models/m1","inputTokenLimit":1000000,"supportedGenerationMethods":["generateContent"]}]}""");
+        var editor = Providers(box);
+        editor.AddFrom(ProviderPreset.All.Single(p => p.Id == "gemini"));
+        Assert.Equal("https://generativelanguage.googleapis.com", Part<TextBox>(editor, "AddressBox").Text);
+        Assert.Equal(Visibility.Collapsed, Part<ComboBox>(editor, "ApiBox").Visibility);
+        Part<TextBox>(editor, "AddressBox").Text = box.Server.Address;
+        Part<ComboBox>(editor, "ModelBox").Text = "models/m1";
+        Assert.True(editor.Save(), Status(editor));
+        await editor.ListModelsAsync();
+        Assert.Equal("m1", Part<ComboBox>(editor, "ModelBox").Text);
+        Assert.Contains("Моделей: 1", Status(editor));
+        Assert.DoesNotContain("в списке нет", Status(editor));
+        Assert.Equal(GeminiProvider.KindName, Assert.Single(box.Services.Models.Providers.GetAll()).Kind);
+
+        editor.AddFrom(ProviderPreset.All.Single(p => p.Id == "groq"));
+        Assert.Equal(Visibility.Visible, Part<ComboBox>(editor, "ApiBox").Visibility);
+    });
+
     [Theory]
     [InlineData("AddressBox", "http://example.com/v1")]
     [InlineData("ContextBox", "много")]

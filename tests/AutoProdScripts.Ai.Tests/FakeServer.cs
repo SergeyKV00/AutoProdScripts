@@ -9,7 +9,7 @@ namespace AutoProdScripts.Ai.Tests;
 public sealed record FakeRequest(string Method, string Path, IReadOnlyDictionary<string, string> Headers, string Body)
 {
     public JsonObject Json => JsonNode.Parse(Body)!.AsObject();
-    public bool Streams => (bool?)Json["stream"] == true;
+    public bool Streams => Path.Contains(":stream", StringComparison.Ordinal) || (bool?)Json["stream"] == true;
 }
 
 /// <param name="Tear">Оборвать соединение, не дослав ответ.</param>
@@ -176,9 +176,13 @@ public static class FakeAnswers
 {
     private const string Sse = "text/event-stream";
 
+    /// <summary>Кириллица без \u.</summary>
+    public static readonly JsonSerializerOptions Readable = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <summary>Ответ в том протоколе и виде, в котором пришёл запрос.</summary>
     public static FakeReply For(FakeRequest request, string? text, params FakeCall[] calls) =>
-        request.Path.EndsWith("/responses", StringComparison.Ordinal)
+        FakeGemini.Is(request) ? FakeGemini.For(request, text, calls)
+            : request.Path.EndsWith("/responses", StringComparison.Ordinal)
             ? Responses(request.Streams, text, calls)
             : request.Streams ? ChatStream(text, calls) : Chat(text, calls);
 

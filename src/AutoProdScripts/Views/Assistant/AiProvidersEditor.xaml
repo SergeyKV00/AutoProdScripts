@@ -32,7 +32,7 @@
           <TextBox x:Name="AddressBox" AutomationProperties.Name="Адрес"/>
           <TextBlock x:Name="AddressHint" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource FgMutedBrush}"
                      Text="Только https; http — лишь для этого компьютера. После смены адреса ключ нужно ввести заново, а согласие на отправку дать ещё раз."/>
-          <Label Content="Протокол" Margin="0,8,0,0"/>
+          <Label x:Name="ApiLabel" Content="Протокол" Margin="0,8,0,0"/>
           <ComboBox x:Name="ApiBox" HorizontalAlignment="Left" Width="260" AutomationProperties.Name="Протокол"/>
 
           <Label Content="Ключ" Margin="0,8,0,0"/>

@@ -41,7 +41,20 @@ public enum ProviderErrorKind
     BadResponse,
 
     /// <summary>Один запрос больше лимита токенов: ожидание не поможет.</summary>
-    TooLarge
+    TooLarge,
+
+    /// <summary>Сервер требует вернуть подпись вызова, а протокол подключения её не передаёт.</summary>
+    MissingSignature,
+    UnsupportedParameter,
+
+    /// <summary>Сервис не работает в этой стране.</summary>
+    Region,
+
+    /// <summary>Сработал фильтр сервиса.</summary>
+    Blocked,
+
+    /// <summary>Модель остановилась, не закончив ответ.</summary>
+    Incomplete
 }
 
 /// <summary>Ошибка поставщика без текста его ответа: в нём бывают ключи и фрагменты сообщений.</summary>
@@ -64,6 +77,12 @@ public sealed record ProviderError(ProviderErrorKind Kind, int? Status = null, s
         ProviderErrorKind.Interrupted => "Связь с моделью оборвалась.",
         ProviderErrorKind.Timeout => "Модель не ответила вовремя.",
         ProviderErrorKind.Rejected => "Сервер модели отклонил запрос.",
+        ProviderErrorKind.MissingSignature => "Сервер требует вернуть подпись вызова инструмента, а этот протокол её не передаёт. "
+                                              + "Для работы с базой добавьте готовый профиль «Gemini».",
+        ProviderErrorKind.UnsupportedParameter => "Сервер модели не принимает один из параметров запроса. Проверьте «Параметры запроса» или выберите другую модель.",
+        ProviderErrorKind.Region => "Сервис модели не работает в вашей стране.",
+        ProviderErrorKind.Blocked => "Сервис модели не дал ответ: сработал его фильтр содержимого.",
+        ProviderErrorKind.Incomplete => "Модель остановилась, не закончив ответ. Попробуйте ещё раз.",
         ProviderErrorKind.ServerFailure => "Ошибка на стороне сервера модели.",
         _ => "Ответ сервера модели не удалось разобрать."
     } + (Status, Code) switch
@@ -91,6 +110,36 @@ public sealed class ProviderException(ProviderError error) : Exception(error.Mes
     public ProviderError Error { get; } = error;
 }
 
+internal static class ProviderErrors
+{
+    /// <param name="own">Исключения SDK этого поставщика.</param>
+    public static ProviderError Classify(Exception exception, Func<Exception, ProviderError?> own)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is ProviderException provider)
+                return provider.Error;
+            if (own(ex) is { } error)
+                return error;
+            switch (ex)
+            {
+                case HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }:
+                    return new(ProviderErrorKind.Certificate);
+                case HttpIOException or HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded }:
+                    return new(ProviderErrorKind.Interrupted);
+                case HttpRequestException:
+                    return new(ProviderErrorKind.Unavailable);
+                case IOException:
+                    return new(ProviderErrorKind.Interrupted);
+                case OperationCanceledException or TimeoutException:
+                    return new(ProviderErrorKind.Timeout);
+            }
+        }
+
+        return new(ProviderErrorKind.BadResponse);
+    }
+}
+
 public sealed class ChatProviderRegistry
 {
     private readonly Dictionary<string, IChatProvider> _providers = new(StringComparer.Ordinal);
@@ -101,7 +150,7 @@ public sealed class ChatProviderRegistry
             _providers.Add(provider.Kind, provider);
     }
 
-    public static ChatProviderRegistry CreateDefault(TimeProvider? time = null) => new(new OpenAiCompatibleProvider(time));
+    public static ChatProviderRegistry CreateDefault(TimeProvider? time = null) => new(new OpenAiCompatibleProvider(time), new GeminiProvider(time));
 
     public IChatProvider Get(string kind) => _providers.GetValueOrDefault(kind)
         ?? throw new InvalidOperationException("Этот тип подключения не поддерживается вашей версией приложения.");
