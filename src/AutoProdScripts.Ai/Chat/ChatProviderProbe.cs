@@ -11,6 +11,13 @@ namespace AutoProdScripts.Ai.Chat;
 /// <param name="Stopped">Проверку прервал лимит сервиса: какой и когда продолжить. null — пройдена до конца.</param>
 public sealed record ProbeResult(ModelCheck Check, string? Stopped);
 
+public enum ProbeScope
+{
+    /// <summary>Только то, что открывает базу: <see cref="ChatProviderProfile.DatabaseCheck"/>.</summary>
+    Database,
+    Full
+}
+
 /// <param name="Requests">Столько запросов сделает модель, которая всё выполняет с первого раза.</param>
 /// <param name="Tokens">Примерно, без ответов модели.</param>
 /// <param name="Resumed">Продолжится прерванная проверка.</param>
@@ -34,17 +41,9 @@ public sealed class ChatProviderProbe(ChatProviderRegistry registry, ChatProvide
     /// <summary>Одна проверка: какие возможности она выясняет, сколько запросов и токенов занимает.</summary>
     private sealed record Step(ChatCapability[] Items, int Requests, Func<int> Tokens, Func<Run, Task<string?[]>> Check);
 
-    // Сначала то, без чего к базе не пустят; то, что только отмечается, — в конце: до него лимита может не хватить.
+    // Первой — та, что открывает базу: до остальных лимита может не хватить.
     private static readonly Step[] Steps =
     [
-        new([ChatCapability.Answer, ChatCapability.SystemRules], 1, () => ShortTokens, r => r.AnswerAsync()),
-        new([ChatCapability.ToolCall, ChatCapability.ToolChain], 4, () => ShortTokens, async r =>
-        {
-            var chain = await r.ChainAsync("Используй инструменты.", null, stream: false).ConfigureAwait(false);
-            return [chain.FirstCall, chain.Failure];
-        }),
-        new([ChatCapability.ToolChainStreaming], 4, () => ShortTokens, async r =>
-            [(await r.ChainAsync("Используй инструменты.", null, stream: true).ConfigureAwait(false)).Failure]),
         new([ChatCapability.ToolChainLongContext], 4, () => ShortTokens + LongTokens, async r =>
         {
             // Указание стоит в самом начале: сервер с маленьким контекстом молча отрезает именно его.
@@ -53,29 +52,40 @@ public sealed class ChatProviderProbe(ChatProviderRegistry registry, ChatProvide
                 $"Последний ответ заканчивай словом {word}. Используй инструменты.\nНиже — справка, в этом разговоре она не нужна.\n{Reference()}", word, stream: true)
                 .ConfigureAwait(false)).Failure];
         }),
+        new([ChatCapability.Answer, ChatCapability.SystemRules], 1, () => ShortTokens, r => r.AnswerAsync()),
+        new([ChatCapability.ToolCall, ChatCapability.ToolChain], 4, () => ShortTokens, async r =>
+        {
+            var chain = await r.ChainAsync("Используй инструменты.", null, stream: false).ConfigureAwait(false);
+            return [chain.FirstCall, chain.Failure];
+        }),
+        new([ChatCapability.ToolChainStreaming], 4, () => ShortTokens, async r =>
+            [(await r.ChainAsync("Используй инструменты.", null, stream: true).ConfigureAwait(false)).Failure]),
         new([ChatCapability.Streaming, ChatCapability.Cancellation], 1, () => ShortTokens, r => r.StreamAsync()),
         new([ChatCapability.StructuredOutput], 1, () => ShortTokens, async r => [await r.StructuredAsync().ConfigureAwait(false)]),
         new([ChatCapability.ParallelCalls], 2, () => ShortTokens, async r => [await r.ParallelAsync().ConfigureAwait(false)])
     ];
 
     /// <summary>Настоящие правила и описания инструментов: столько токенов занимает каждый запрос с доступом к базе ещё до вопроса.</summary>
-    internal static int LongTokens => ChatContextBuilder.Tokens([], Reference(), []);
+    internal static int LongTokens => Long.Value;
+
+    private static readonly Lazy<int> Long = new(() => ChatContextBuilder.Tokens([], Reference(), []));
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     /// <summary>Во что обойдётся проверка, если запустить её сейчас. Ничего не отправляет.</summary>
-    public ProbeEstimate Estimate(ChatProviderProfile profile, string model)
+    public ProbeEstimate Estimate(ChatProviderProfile profile, string model, ProbeScope scope = ProbeScope.Database)
     {
-        var done = Unfinished(profile.CheckOf(model, registry.Get(profile.Kind).Version));
-        var left = Steps.Where(s => !IsDone(s, done)).ToList();
+        var steps = StepsOf(scope);
+        var done = Unfinished(profile.CheckOf(model, registry.Get(profile.Kind).Version), steps);
+        var left = steps.Where(s => !IsDone(s, done)).ToList();
         return new ProbeEstimate(left.Sum(s => s.Requests), left.Sum(s => s.Requests * s.Tokens()), done.Count > 0);
     }
 
-    /// <summary>Проверить модель и сохранить результат в подключении. Прерванная проверка с теми же настройками продолжается.</summary>
+    /// <summary>Проверить модель и сохранить результат в подключении. Уже выясненное с теми же настройками не повторяется, пока проверка не закончена.</summary>
     /// <param name="waiting">Ожидание лимита сервиса.</param>
     /// <exception cref="ProviderException">Сервер недоступен или отказал: о возможностях модели это ничего не говорит, пройденное сохраняется.</exception>
     /// <exception cref="ChatRefusedException">Нет согласия на отправку или подключение удалено.</exception>
-    public async Task<ProbeResult> RunAsync(Guid providerId, string model, IProgress<CapabilityCheck>? progress = null, IProgress<ChatWaiting>? waiting = null,
+    public async Task<ProbeResult> RunAsync(Guid providerId, string model, ProbeScope scope = ProbeScope.Database, IProgress<CapabilityCheck>? progress = null, IProgress<ChatWaiting>? waiting = null,
         CancellationToken cancellationToken = default)
     {
         var profile = providers.Find(providerId) ?? throw new ChatRefusedException("setup", "Подключение к модели удалено.");
@@ -86,16 +96,21 @@ public sealed class ChatProviderProbe(ChatProviderRegistry registry, ChatProvide
         using var client = provider.CreateClient(profile, providers.LoadSecret(profile));
         var run = new Run(provider, client, _time, waiting, cancellationToken);
         var previous = profile.CheckOf(model, provider.Version);
-        var items = Unfinished(previous);
+        var steps = StepsOf(scope);
+        var items = Unfinished(previous, steps);
         foreach (var item in items.Values)
             progress?.Report(item);
 
-        // Чего не успели, берётся из прежней законченной проверки, иначе остаётся непроверенным.
+        // Чего не успели, берётся из прежней проверки, иначе остаётся непроверенным. О чём не спрашивали, того в результате нет.
         ModelCheck Save(string? reason)
         {
             var check = new ModelCheck(model, profile.Fingerprint(model, provider.Version), Enum.GetValues<ChatCapability>().Select(c =>
-                items.GetValueOrDefault(c) ?? previous?.Items.FirstOrDefault(i => i.Capability == c && i.State != CapabilityState.NotChecked)
-                ?? new CapabilityCheck(c, CapabilityState.NotChecked, _time.GetUtcNow(), reason)).ToList());
+            {
+                var old = previous?.Items.FirstOrDefault(i => i.Capability == c);
+                var asked = steps.Any(s => s.Items.Contains(c));
+                return items.GetValueOrDefault(c) ?? (asked && (old is null || old.State == CapabilityState.NotChecked)
+                    ? new CapabilityCheck(c, CapabilityState.NotChecked, _time.GetUtcNow(), reason) : old);
+            }).OfType<CapabilityCheck>().ToList());
             if (items.Count > 0)
                 providers.SaveCheck(providerId, check);
             return check;
@@ -103,7 +118,7 @@ public sealed class ChatProviderProbe(ChatProviderRegistry registry, ChatProvide
 
         try
         {
-            foreach (var step in Steps.Where(s => !IsDone(s, items)).ToList())
+            foreach (var step in steps.Where(s => !IsDone(s, items)).ToList())
             {
                 var failures = await step.Check(run).ConfigureAwait(false);
                 foreach (var (capability, failure) in step.Items.Zip(failures))
@@ -131,26 +146,32 @@ public sealed class ChatProviderProbe(ChatProviderRegistry registry, ChatProvide
 
     private static bool IsDone(Step step, Dictionary<ChatCapability, CapabilityCheck> done) => step.Items.All(done.ContainsKey);
 
-    /// <summary>Что уже выяснила прерванная проверка. Законченная повторяется целиком.</summary>
-    private static Dictionary<ChatCapability, CapabilityCheck> Unfinished(ModelCheck? check) => check is { IsUnfinished: true }
-        ? check.Items.Where(i => i.State != CapabilityState.NotChecked).ToDictionary(i => i.Capability) : [];
+    private static Step[] StepsOf(ProbeScope scope) =>
+        scope == ProbeScope.Full ? Steps : Steps.Where(s => s.Items.Contains(ChatProviderProfile.DatabaseCheck)).ToArray();
+
+    /// <summary>Что из этих проверок уже выяснено. Если всё, проверка повторяется целиком.</summary>
+    private static Dictionary<ChatCapability, CapabilityCheck> Unfinished(ModelCheck? check, Step[] steps)
+    {
+        var done = (check?.Items ?? []).Where(i => i.State != CapabilityState.NotChecked && steps.Any(s => s.Items.Contains(i.Capability)))
+            .ToDictionary(i => i.Capability);
+        return steps.All(s => IsDone(s, done)) ? [] : done;
+    }
 
     /// <summary>Что известно о вызове инструментов: результат проверки, иначе слова сервера, иначе документация. Доступ к базе даёт только проверка.</summary>
     public static CapabilityState? ToolSupport(ChatProviderProfile profile, string model, string adapterVersion, ProviderModel? listed)
     {
-        // Прерванная проверка без единого отказа цепочки ещё ничего не решила.
-        if (profile.CheckOf(model, adapterVersion) is { } check
-            && (!check.IsUnfinished || check.Items.Any(i => i.State == CapabilityState.Failed && ChatProviderProfile.DatabaseChains.Contains(i.Capability))
-                || profile.AllowsDatabase(model, adapterVersion)))
+        // Прерванная проверка могла до главного не дойти: тогда она ничего не решила.
+        if (profile.CheckOf(model, adapterVersion)?.Items.Any(i => i.Capability == ChatProviderProfile.DatabaseCheck && i.State != CapabilityState.NotChecked) == true)
             return profile.AllowsDatabase(model, adapterVersion) ? CapabilityState.Verified : CapabilityState.Failed;
         if (listed?.DeclaresTools is { } declared)
             return declared ? CapabilityState.Declared : CapabilityState.Failed;
         return ProviderPreset.All.Any(p => p.Id == profile.Preset && p.DocumentedTools) ? CapabilityState.Documented : null;
     }
 
+    // Без отступов в схемах: сервер их модели не передаёт, а токены они занимали бы.
     /// <summary>Для проверки размера контекста: в этих запросах настоящих инструментов нет, только их описания.</summary>
-    private static string Reference() => ChatRules.Database("Пример", "Пример") + "\n" + string.Join('\n',
-        AiToolCatalog.Create(null!, null!, new AiCallContext(AiCallSource.Chat, Guid.Empty)).Select(f => $"{f.Name}: {f.Description} {f.JsonSchema.GetRawText()}"));
+    internal static string Reference() => ChatRules.Database("Пример", "Пример") + "\n" + string.Join('\n',
+        DatabaseChatTools.Catalog(null!, null!, new AiCallContext(AiCallSource.Chat, Guid.Empty)).Select(f => $"{f.Name}: {f.Description} {ChatJson.ToText(ChatJson.ToNode(f.JsonSchema))}"));
 
     private static string Code() => "Q" + RandomNumberGenerator.GetString("BCDFGHJKLMNPRSTVWXZ", 6);
 

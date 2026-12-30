@@ -196,6 +196,46 @@ public sealed class ChatViewModelTests(AiPeopleDatabases db)
     });
 
     [Fact]
+    public Task DatabaseCheckRunsFromChatOnlyOnClick() => Ui.Run(async () =>
+    {
+        await using var box = new ChatBox();
+        box.AddConnection("Учебная", "Учёт");
+        box.AddModel(consent: false);
+        Assert.Null(box.Model.CheckRequests);
+        box.Model.SetWithDatabase(true);
+        Assert.Equal(4, box.Model.CheckRequests);
+        await box.SendAsync("Привет");
+        Assert.Contains("Проверить модель", Assert.Single(box.Notices));
+        box.Host.Consent = false;
+        await box.Model.CheckModelAsync();
+        Assert.Empty(box.Server.Requests);
+
+        // Подставная модель инструменты не вызывает.
+        box.Host.Consent = true;
+        await box.Model.CheckModelAsync();
+        Assert.NotEmpty(box.Server.Requests);
+        Assert.Contains("работать не сможет", box.Notices[^1]);
+        Assert.Equal(4, box.Model.CheckRequests);
+
+        box.Script.Enqueue(_ => new FakeReply(429, "{}") { Headers = { ["Retry-After"] = "60" } });
+        var check = box.Model.CheckModelAsync();
+        await Ui.Until(() => box.Model.WaitingText.StartsWith("Лимит сервиса"), "отсчёт");
+        box.Model.Stop();
+        await check.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Проверка остановлена.", box.Notices[^1]);
+        Assert.False(box.Model.IsBusy);
+
+        box.Script.Enqueue(r => FakeAnswers.For(r, null, new FakeCall("get_ticket", """{"city":"Тест","limit":3}""")));
+        string Code(FakeRequest r) => (string)JsonNode.Parse((string)r.Json["messages"]!.AsArray().Last(m => (string?)m!["role"] == "tool")!["content"]!)!["code"]!;
+        for (var i = 0; i < 2; i++)
+            box.Script.Enqueue(r => FakeAnswers.For(r, null, new FakeCall("exchange_code", $$"""{"code":"{{Code(r)}}"}""")));
+        box.Script.Enqueue(r => FakeAnswers.For(r, Code(r) + " " + System.Text.RegularExpressions.Regex.Match(r.Json["messages"]![0]!["content"]!.ToString(), "Q[A-Z]{6}").Value));
+        await box.Model.CheckModelAsync();
+        Assert.Contains("прошла проверку", box.Notices[^1]);
+        Assert.Null(box.Model.CheckRequests);
+    });
+
+    [Fact]
     public Task PersonalDataWaitsForApproval() => Ui.Run(async () =>
     {
         await using var box = new ChatBox();

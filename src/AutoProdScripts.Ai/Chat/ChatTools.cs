@@ -28,9 +28,12 @@ internal sealed class DatabaseChatTools : IChatTools
         PlaceholderMap map, int maxResultBytes)
     {
         (_connection, _database, _map, _maxResultBytes) = (connection, database, map, maxResultBytes);
-        // Списки подключений и баз не нужны: выбирать модели не из чего.
-        Functions = AiToolCatalog.Create(tools, queries, context).Where(f => f.Name is not ("list_connections" or "list_databases")).ToList();
+        Functions = Catalog(tools, queries, context);
     }
+
+    /// <summary>Описания, которые получает модель в чате. Списки подключений и баз не нужны: выбирать ей не из чего.</summary>
+    public static IReadOnlyList<AIFunction> Catalog(IAiToolService tools, IAiQueryService queries, AiCallContext context) =>
+        AiToolCatalog.Create(tools, queries, context).Where(f => f.Name is not ("list_connections" or "list_databases")).ToList();
 
     public IReadOnlyList<AIFunction> Functions { get; }
 

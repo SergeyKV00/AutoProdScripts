@@ -70,7 +70,10 @@
             <Button x:Name="SaveButton" Content="Сохранить подключение" Click="Save_Click" Margin="0,0,8,6"/>
             <Button x:Name="TestButton" Content="Проверить соединение" Click="Test_Click" Margin="0,0,8,6" Style="{StaticResource SecondaryButton}"
                     ToolTip="Запросить список моделей. Токены не тратятся"/>
-            <Button x:Name="ProbeButton" Content="Проверить возможности модели…" Click="Probe_Click" Margin="0,0,8,6" Style="{StaticResource SecondaryButton}"/>
+            <Button x:Name="ProbeButton" Content="Проверить возможности модели…" Click="Probe_Click" Margin="0,0,8,6" Style="{StaticResource SecondaryButton}"
+                    ToolTip="Короткая проверка: можно ли пустить модель к базе"/>
+            <Button x:Name="FullProbeButton" Content="Полная проверка…" Click="FullProbe_Click" Margin="0,0,8,6" Style="{StaticResource SecondaryButton}"
+                    ToolTip="Остальные возможности — для сведения. На доступ к базе они не влияют"/>
             <Button x:Name="CancelButton" Content="■ Остановить" Click="Cancel_Click" Margin="0,0,8,6" Visibility="Collapsed" Style="{StaticResource StopButton}"/>
             <Button x:Name="DeleteButton" Content="Удалить" Click="Delete_Click" Margin="0,0,0,6" Style="{StaticResource SecondaryButton}"/>
           </WrapPanel>

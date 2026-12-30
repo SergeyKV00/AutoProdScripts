@@ -101,6 +101,10 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
 
     public bool IsBusy => _busy;
 
+    /// <summary>Сколько запросов займёт проверка, без которой этой модели нельзя открыть базу; null — проверка не нужна.</summary>
+    public int? CheckRequests => _withDatabase && !_busy && Provider is { } provider && _model.Length > 0 && !IsAllowed(provider)
+        ? services.Models.Probe.Estimate(provider, _model).Requests : null;
+
     /// <summary>Отсчёт до повтора, если сервис отказал по лимиту; пусто — ждать нечего.</summary>
     public string WaitingText { get; private set; } = string.Empty;
 
@@ -508,9 +512,9 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
             return;
         }
 
-        if (_withDatabase && !provider.AllowsDatabase(_model, services.Registry.Get(provider.Kind).Version))
+        if (_withDatabase && !IsAllowed(provider))
         {
-            Notice("С базой может работать только модель, прошедшая проверку. Откройте настройки: ИИ → Модели → «Проверить возможности модели» — или переключитесь на «Только текст».",
+            Notice("С базой может работать только модель, прошедшая проверку. Нажмите «Проверить модель» внизу панели или переключитесь на «Только текст».",
                 ChatNoticeKind.Warning);
             return;
         }
@@ -524,6 +528,64 @@ internal sealed class ChatViewModel(AssistantServices services, IAssistantHost h
         }
 
         await RunAsync(provider, draft);
+    }
+
+    private bool IsAllowed(ChatProviderProfile provider) => provider.AllowsDatabase(_model, services.Registry.Get(provider.Kind).Version);
+
+    /// <summary>Короткая проверка выбранной модели. Только по нажатию: она расходует квоту ключа.</summary>
+    public async Task CheckModelAsync()
+    {
+        if (CheckRequests is null || Provider is not { } provider)
+            return;
+        if (!provider.HasConsent)
+        {
+            if (!host.AskConsent(provider))
+                return;
+            services.Models.Providers.GiveConsent(provider.Id);
+        }
+
+        const string checking = "Проверяю модель…";
+        _stop = new CancellationTokenSource();
+        SetBusy(true);
+        ShowWaiting(checking);
+        try
+        {
+            var (probe, model, stop) = (services.Models.Probe, _model, _stop.Token);
+            // Отсчёт приходит через очередь окна: после конца проверки он уже не нужен.
+            var waiting = new Progress<ChatWaiting>(w =>
+            {
+                if (_busy)
+                    ShowWaiting(w.Seconds > 0 ? w.Text : checking);
+            });
+            var result = await Task.Run(() => probe.RunAsync(provider.Id, model, waiting: waiting, cancellationToken: stop), stop);
+            var item = result.Check.Items.First(i => i.Capability == ChatProviderProfile.DatabaseCheck);
+            if (result.Stopped is { } reason)
+                Notice("Проверка приостановлена, о самой модели это ничего не говорит. " + reason, ChatNoticeKind.Warning);
+            else if (item.State == CapabilityState.Verified)
+                Notice("Модель прошла проверку: можно работать с базой.", ChatNoticeKind.Info);
+            else
+                Notice("С базой эта модель работать не сможет. " + item.Reason, ChatNoticeKind.Error);
+        }
+        catch (OperationCanceledException)
+        {
+            Notice("Проверка остановлена.", ChatNoticeKind.Info);
+        }
+        catch (Exception ex) when (ex is ProviderException or ChatRefusedException or InvalidOperationException)
+        {
+            Notice(ex.Message, ChatNoticeKind.Error);
+        }
+        catch (Exception ex) when (IsStorageError(ex))
+        {
+            Notice("Результат проверки не удалось записать.", ChatNoticeKind.Error);
+        }
+        finally
+        {
+            _stop.Dispose();
+            _stop = null;
+            Providers = services.Models.Providers.GetAll();
+            ShowWaiting(string.Empty);
+            SetBusy(false);
+        }
     }
 
     /// <summary>Остановить ответ и выполняющийся запрос к базе.</summary>

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using AutoProdScripts.Ai.Chat;
 using AutoProdScripts.Ai.Providers;
 using AutoProdScripts.Ai.Tests;
 using AutoProdScripts.Core.Ai;
@@ -121,6 +122,9 @@ public sealed class AssistantSettingsTests(AiPeopleDatabases db)
         Assert.NotEmpty(box.Server.Requests);
         // Подставная модель инструменты не вызывает — к базе её не пустят.
         Assert.Contains("не сможет", Status(editor));
+        Assert.True(Part<Grid>(editor, "ChecksGrid").RowDefinitions.Count == 2);
+        await editor.ProbeAsync(ProbeScope.Full);
+        Assert.Contains("13 запросов", questions[^1]);
         Assert.True(Part<Grid>(editor, "ChecksGrid").RowDefinitions.Count > 3);
     });
 
@@ -137,7 +141,7 @@ public sealed class AssistantSettingsTests(AiPeopleDatabases db)
         // Короткий лимит: отсчёт, остановка сразу.
         box.Reply("Ответ");
         box.Script.Enqueue(_ => Refuse("60"));
-        var probe = editor.ProbeAsync();
+        var probe = editor.ProbeAsync(ProbeScope.Full);
         await Ui.Until(() => Status(editor).StartsWith("Лимит сервиса, продолжу через "), "отсчёт");
         Click(editor, "CancelButton");
         await probe.WaitAsync(TimeSpan.FromSeconds(5));
@@ -146,13 +150,13 @@ public sealed class AssistantSettingsTests(AiPeopleDatabases db)
 
         // Дневной: останавливается сама; следующий запуск — продолжение.
         box.Script.Enqueue(_ => Refuse("900"));
-        await editor.ProbeAsync();
-        Assert.Contains("Продолжение", questions[1]);
+        await editor.ProbeAsync(ProbeScope.Full);
+        Assert.Contains("Часть уже проверена", questions[1]);
         Assert.Contains("дневной лимит запросов", Status(editor));
         Assert.Contains("продолжится", Status(editor));
         var cells = Part<Grid>(editor, "ChecksGrid").Children.OfType<TextBlock>().Select(t => t.Text).ToList();
-        Assert.Equal(8, cells.Count(t => t == "не проверено"));
-        Assert.Contains("да", cells);
+        Assert.Equal(9, cells.Count(t => t == "не проверено"));
+        Assert.Contains("нет", cells);
     });
 
     [Fact]

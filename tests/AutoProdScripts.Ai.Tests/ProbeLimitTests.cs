@@ -31,9 +31,9 @@ public sealed partial class ProbeTests
 
     private ChatProviderProbe Probe(TimeProvider? time = null) => new(ChatProviderRegistry.CreateDefault(time ?? _time), _store, time ?? _time);
 
-    private Task<ProbeResult> LimitedAsync(IProgress<ChatWaiting>? waits = null) => Probe().RunAsync(_profile.Id, "m", waiting: waits);
+    private Task<ProbeResult> LimitedAsync(IProgress<ChatWaiting>? waits = null) => Probe().RunAsync(_profile.Id, "m", ProbeScope.Full, waiting: waits);
 
-    private ProbeEstimate Estimate() => Probe().Estimate(_store.Find(_profile.Id)!, "m");
+    private ProbeEstimate Estimate() => Probe().Estimate(_store.Find(_profile.Id)!, "m", ProbeScope.Full);
 
     [Fact]
     public async Task LimitIsWaitedOutAndSameRequestIsRepeated()
@@ -89,7 +89,7 @@ public sealed partial class ProbeTests
     public async Task DailyLimitStopsAndNextRunContinues()
     {
         var count = 0;
-        // Ответ и первая цепочка пройдены, вторая оборвана посередине.
+        // Главная цепочка и ответ пройдены, следующая оборвана посередине.
         _server.Reply = r => ++count > 7 ? Refuse(PerDay, ("Retry-After", "864")) : Honest(r);
         var result = await LimitedAsync();
 
@@ -101,22 +101,113 @@ public sealed partial class ProbeTests
         Assert.DoesNotContain("Rate limit", result.Stopped);
         var saved = _store.Find(_profile.Id)!.CheckOf("m", "1")!;
         Assert.True(saved.IsUnfinished);
-        Assert.Equal([ChatCapability.Answer, ChatCapability.SystemRules, ChatCapability.ToolCall, ChatCapability.ToolChain],
+        Assert.Equal([ChatCapability.Answer, ChatCapability.SystemRules, ChatCapability.ToolChainLongContext],
             saved.Items.Where(i => i.State == CapabilityState.Verified).Select(i => i.Capability));
         Assert.All(saved.Items.Where(i => i.State != CapabilityState.Verified), i => Assert.Equal((CapabilityState.NotChecked, result.Stopped), (i.State, i.Reason)));
-        Assert.False(Allowed);
-        Assert.Null(ChatProviderProbe.ToolSupport(_store.Find(_profile.Id)!, "m", "1", null));
+        // Базу открывает главная цепочка, остальное ей не мешает.
+        Assert.True(Allowed);
         Assert.Equal(new ProbeEstimate(12, Estimate().Tokens, true), Estimate());
 
         // После перезапуска приложения — только оставшееся.
         _server.Reply = r => Honest(r);
         var shown = new List<ChatCapability>();
         var again = new ChatProviderProbe(_registry, new ChatProviderStore(Path.Combine(_directory, "ai-providers.json"), new MemorySecrets()));
-        var finished = await again.RunAsync(_profile.Id, "m", new Direct(i => shown.Add(i.Capability)));
+        var finished = await again.RunAsync(_profile.Id, "m", ProbeScope.Full, new Direct(i => shown.Add(i.Capability)));
         Assert.Equal(8 + 12, _server.Requests.Count);
         Assert.Equal(Enum.GetValues<ChatCapability>(), shown.Order());
         Assert.False(finished.Check.IsUnfinished);
         Assert.All(finished.Check.Items, i => Assert.Equal(CapabilityState.Verified, i.State));
+    }
+
+    [Fact]
+    public async Task ShortCheckTakesFourRequestsAndOpensDatabase()
+    {
+        _server.Reply = r => Honest(r);
+        var estimate = Probe().Estimate(_store.Find(_profile.Id)!, "m");
+        var result = await Probe().RunAsync(_profile.Id, "m");
+
+        Assert.Equal((4, false), (estimate.Requests, estimate.Resumed));
+        Assert.Equal(4, _server.Requests.Count);
+        Assert.All(_server.Requests, r => Assert.True(r.Streams));
+        Assert.Equal(ChatCapability.ToolChainLongContext, Assert.Single(result.Check.Items).Capability);
+        Assert.False(result.Check.IsUnfinished);
+        Assert.True(Allowed);
+
+        // Полная проверка главную цепочку не повторяет.
+        Assert.Equal((13, true), (Estimate().Requests, Estimate().Resumed));
+        await LimitedAsync();
+        Assert.Equal(17, _server.Requests.Count);
+        // Повтор короткой не теряет остального.
+        await Probe().RunAsync(_profile.Id, "m");
+        Assert.Equal(21, _server.Requests.Count);
+        Assert.Equal(Enum.GetValues<ChatCapability>().Length, _store.Find(_profile.Id)!.CheckOf("m", "1")!.Items.Count);
+    }
+
+    [Fact]
+    public async Task FailedShortCheckClosesDatabase()
+    {
+        _server.Reply = r => Honest(r);
+        await Probe().RunAsync(_profile.Id, "m");
+        Assert.True(Allowed);
+        _server.Reply = r => Honest(r, (_, results) => results.Count == 1 ? FakeAnswers.For(r, "Готово") : null);
+        await Probe().RunAsync(_profile.Id, "m");
+        Assert.False(Allowed);
+        Assert.Equal(CapabilityState.Failed, ChatProviderProbe.ToolSupport(_store.Find(_profile.Id)!, "m", "1", null));
+    }
+
+    [Fact]
+    public async Task LimitedShortCheckDecidesNothing()
+    {
+        _server.Reply = _ => Refuse(PerDay, ("Retry-After", "864"));
+        var result = await Probe().RunAsync(_profile.Id, "m");
+        Assert.NotNull(result.Stopped);
+        Assert.Equal(CapabilityState.NotChecked, Assert.Single(result.Check.Items).State);
+        Assert.False(Allowed);
+        Assert.Null(ChatProviderProbe.ToolSupport(_store.Find(_profile.Id)!, "m", "1", null));
+    }
+
+    [Fact]
+    public async Task OptionalFailureDoesNotCloseDatabase()
+    {
+        // Всё короткое сломано, настоящая работа — нет.
+        _server.Reply = r => Read(r.Json).Rules.Length > 3000 ? Honest(r) : FakeAnswers.For(r, "?");
+        var result = await LimitedAsync();
+        Assert.All(result.Check.Items.Where(i => i.Capability is ChatCapability.ToolChain or ChatCapability.ToolChainStreaming or ChatCapability.ParallelCalls),
+            i => Assert.Equal(CapabilityState.Failed, i.State));
+        Assert.True(Allowed);
+    }
+
+    [Theory]
+    [InlineData(CapabilityState.Verified, true)]
+    [InlineData(CapabilityState.Failed, false)]
+    public void SavedResultOfPreviousVersionCounts(CapabilityState longChain, bool allowed)
+    {
+        // Прежняя версия требовала все три цепочки; здесь короткая не пройдена.
+        CapabilityCheck Item(ChatCapability c, CapabilityState s) => new(c, s, DateTimeOffset.UtcNow);
+        _store.SaveCheck(_profile.Id, new ModelCheck("m", _profile.Fingerprint("m", "1"),
+            [Item(ChatCapability.ToolChain, CapabilityState.Failed), Item(ChatCapability.ToolChainLongContext, longChain)]));
+        Assert.Equal(allowed, Allowed);
+        Assert.False(_store.Find(_profile.Id)!.AllowsDatabase("m", "2"));
+    }
+
+    [Fact]
+    public async Task LongRulesAreNotShorterThanReal()
+    {
+        _server.Reply = r => Honest(r);
+        await Probe().RunAsync(_profile.Id, "m");
+        var sent = _server.Requests[0].Json;
+        var size = Read(sent).Rules.Length + ChatJson.ToText(sent["tools"]).Length;
+
+        // Так же, как в чате: правила и описания инструментов в записи протокола.
+        var real = DatabaseChatTools.Catalog(null!, null!, new Core.Ai.AiCallContext(Core.Ai.AiCallSource.Chat, Guid.Empty));
+        Assert.Equal(5, real.Count);
+        var tools = new System.Text.Json.Nodes.JsonArray(real.Select(f => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "function",
+            ["function"] = new System.Text.Json.Nodes.JsonObject
+                { ["name"] = f.Name, ["description"] = f.Description, ["parameters"] = ChatJson.ToNode(f.JsonSchema) }
+        }).ToArray());
+        Assert.InRange(size, ChatRules.Database("Пример", "Пример").Length + ChatJson.ToText(tools).Length, int.MaxValue);
     }
 
     private sealed class Direct(Action<CapabilityCheck> action) : IProgress<CapabilityCheck>
@@ -227,7 +318,7 @@ public sealed partial class ProbeTests
         _server.Reply = r => ++count > 5 ? Refuse(PerMinute, ("Retry-After", "60")) : Honest(r);
         using var stop = new CancellationTokenSource();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var run = Probe(TimeProvider.System).RunAsync(_profile.Id, "m", waiting: new Signal(started), cancellationToken: stop.Token);
+        var run = Probe(TimeProvider.System).RunAsync(_profile.Id, "m", ProbeScope.Full, waiting: new Signal(started), cancellationToken: stop.Token);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
         var clock = Stopwatch.StartNew();

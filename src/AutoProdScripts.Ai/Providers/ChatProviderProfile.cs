@@ -113,12 +113,15 @@ public sealed class ChatProviderProfile
     public ModelCheck? CheckOf(string model, string adapterVersion) =>
         Checks.FirstOrDefault(c => c.Model == model && c.Fingerprint == Fingerprint(model, adapterVersion));
 
-    public static IReadOnlyList<ChatCapability> DatabaseChains { get; } =
-        [ChatCapability.ToolChain, ChatCapability.ToolChainStreaming, ChatCapability.ToolChainLongContext];
+    /// <summary>
+    /// Единственная проверка, которая открывает базу: ответ по частям и правила настоящего размера, то есть ровно то, как работает чат.
+    /// Остальные возможности только отмечаются.
+    /// </summary>
+    public const ChatCapability DatabaseCheck = ChatCapability.ToolChainLongContext;
 
-    /// <summary>Базу можно открыть только модели, которая прошла все виды цепочки.</summary>
+    /// <summary>Можно ли открыть модели базу. Решается только здесь.</summary>
     public bool AllowsDatabase(string model, string adapterVersion) => CheckOf(model, adapterVersion) is { } check
-        && DatabaseChains.All(c => check.Items.Any(i => i.Capability == c && i.State == CapabilityState.Verified));
+        && check.Items.Any(i => i.Capability == DatabaseCheck && i.State == CapabilityState.Verified);
 
     /// <exception cref="InvalidOperationException">Текст — для пользователя.</exception>
     public static string NormalizeAddress(string? address)

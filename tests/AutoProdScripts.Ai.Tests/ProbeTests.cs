@@ -77,7 +77,7 @@ public sealed partial class ProbeTests : IAsyncLifetime
     }
 
     private async Task<Dictionary<ChatCapability, CapabilityCheck>> RunAsync() =>
-        (await new ChatProviderProbe(_registry, _store).RunAsync(_profile.Id, "m")).Check.Items.ToDictionary(i => i.Capability);
+        (await new ChatProviderProbe(_registry, _store).RunAsync(_profile.Id, "m", ProbeScope.Full)).Check.Items.ToDictionary(i => i.Capability);
 
     private bool Allowed => _store.Find(_profile.Id)!.AllowsDatabase("m", _registry.Get(_profile.Kind).Version);
 

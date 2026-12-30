@@ -89,6 +89,8 @@ public partial class AiChatPanel : UserControl
                 SqlText.ToolTip = sql.Length > 2000 ? sql[..2000] + "…" : sql;
             }
 
+            CheckPanel.Visibility = Shown(model.CheckRequests is not null);
+            CheckText.Text = $"Чтобы работать с базой, модель должна пройти короткую проверку: около {model.CheckRequests} запросов за счёт вашего ключа. База в ней не участвует.";
             SendButton.Visibility = Shown(idle);
             StopButton.Visibility = Shown(!idle);
             PreviewButton.IsEnabled = idle;
@@ -353,6 +355,8 @@ public partial class AiChatPanel : UserControl
     }
 
     private void Hide_Click(object sender, RoutedEventArgs e) => _model!.Hide(PreviewBox.SelectedText);
+
+    private async void Check_Click(object sender, RoutedEventArgs e) => await _model!.CheckModelAsync();
 
     private void Stop_Click(object sender, RoutedEventArgs e) => _model!.Stop();
 

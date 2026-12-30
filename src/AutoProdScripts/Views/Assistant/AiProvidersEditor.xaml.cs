@@ -22,7 +22,7 @@ public partial class AiProvidersEditor : UserControl
         (ChatCapability.ToolCall, "Вызывает инструмент"),
         (ChatCapability.ToolChain, "Цепочка из трёх вызовов"),
         (ChatCapability.ToolChainStreaming, "Цепочка с ответом по частям"),
-        (ChatCapability.ToolChainLongContext, "Цепочка с длинными правилами"),
+        (ChatCapability.ToolChainLongContext, "Работа с базой: цепочка с длинными правилами"),
         (ChatCapability.Cancellation, "Останавливается"),
         (ChatCapability.StructuredOutput, "Ответ по схеме"),
         (ChatCapability.ParallelCalls, "Несколько вызовов сразу")
@@ -333,7 +333,9 @@ public partial class AiProvidersEditor : UserControl
 
     private async void Probe_Click(object sender, RoutedEventArgs e) => await ProbeAsync();
 
-    internal async Task ProbeAsync()
+    private async void FullProbe_Click(object sender, RoutedEventArgs e) => await ProbeAsync(ProbeScope.Full);
+
+    internal async Task ProbeAsync(ProbeScope scope = ProbeScope.Database)
     {
         if (!SaveBefore())
             return;
@@ -344,8 +346,8 @@ public partial class AiProvidersEditor : UserControl
             return;
         }
 
-        var estimate = _services!.Models.Probe.Estimate(profile, profile.Model);
-        if (!Ask($"{(estimate.Resumed ? "Продолжение прерванной проверки: модели" : "Проверка отправит модели")} «{profile.Model}» "
+        var estimate = _services!.Models.Probe.Estimate(profile, profile.Model, scope);
+        if (!Ask($"{(estimate.Resumed ? "Часть уже проверена. Модели" : "Проверка отправит модели")} «{profile.Model}» "
                  + $"{(estimate.Resumed ? "уйдёт ещё" : "примерно")} {estimate.Requests} запросов, около {Math.Max(1, estimate.Tokens / 1_000)} тыс. токенов без ответов "
                  + "(больше, если модель будет ошибаться). Они расходуют токены или квоту вашего ключа. "
                  + "Если сервис ограничивает число запросов в минуту, проверка сама подождёт и может занять несколько минут. "
@@ -369,21 +371,20 @@ public partial class AiProvidersEditor : UserControl
                 ShowRows($"Проверка модели «{profile.Model}»", items);
             });
             var waiting = new Progress<ChatWaiting>(w => StatusText.Text = w.Seconds > 0 ? w.Text + "." : checking);
-            var result = await Task.Run(() => _services!.Models.Probe.RunAsync(profile.Id, profile.Model, progress, waiting, stop), stop);
+            var result = await Task.Run(() => _services!.Models.Probe.RunAsync(profile.Id, profile.Model, scope, progress, waiting, stop), stop);
             if (result.Stopped is { } reason)
             {
                 return "Проверка приостановлена, о самой модели это ничего не говорит. " + reason
-                       + (result.Check.IsUnfinished
-                           ? " Пройденное сохранено: нажмите «Проверить возможности модели» ещё раз, и проверка продолжится с этого места."
-                           : " Остальные результаты остались от прошлой проверки.");
+                       + (scope == ProbeScope.Full ? " Пройденное сохранено: нажмите «Полная проверка» ещё раз, и она продолжится с этого места."
+                           : " Нажмите «Проверить возможности модели» ещё раз позже.");
             }
 
             var saved = Store.Find(profile.Id)!;
             return saved.AllowsDatabase(saved.Model, Version(saved))
                 ? "Готово: модель можно использовать с доступом к базе."
                 : "Готово. С доступом к базе эта модель работать не сможет: не пройдена цепочка вызовов. Режим «Только текст» доступен. "
-                  + result.Check.Items.FirstOrDefault(i => i.State == CapabilityState.Failed && ChatProviderProfile.DatabaseChains.Contains(i.Capability))?.Reason;
-        }, "Остановлено. Пройденные проверки сохранены.");
+                  + result.Check.Items.FirstOrDefault(i => i.Capability == ChatProviderProfile.DatabaseCheck)?.Reason;
+        }, scope == ProbeScope.Full ? "Остановлено. Пройденные проверки сохранены." : "Остановлено.");
         _services!.NotifyChanged();
         if (_current?.Id == profile.Id && Store.Find(profile.Id) is { } current)
         {
@@ -428,7 +429,7 @@ public partial class AiProvidersEditor : UserControl
 
     private void ShowBusy(bool busy)
     {
-        SaveButton.IsEnabled = TestButton.IsEnabled = ProbeButton.IsEnabled = ModelsButton.IsEnabled = DeleteButton.IsEnabled = AddButton.IsEnabled = !busy;
+        SaveButton.IsEnabled = TestButton.IsEnabled = ProbeButton.IsEnabled = FullProbeButton.IsEnabled = ModelsButton.IsEnabled = DeleteButton.IsEnabled = AddButton.IsEnabled = !busy;
         CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -444,7 +445,7 @@ public partial class AiProvidersEditor : UserControl
 
         if (profile.CheckOf(profile.Model, Version(profile)) is { } check)
         {
-            ShowRows($"Возможности модели «{profile.Model}»" + (check.IsUnfinished ? ": проверка не закончена, её можно продолжить" : string.Empty), check.Items);
+            ShowRows($"Возможности модели «{profile.Model}»" + (check.IsUnfinished ? ": полная проверка не закончена, её можно продолжить" : string.Empty), check.Items);
             return;
         }
 
